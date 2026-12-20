@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 mod audio;
 mod game;
 mod ui;
@@ -49,6 +51,7 @@ async fn main() {
 
     let mut records: HashMap<(PackKey, usize), LevelRecord> = load_records();
     let mut current_pack = PackKey::new(FieldSize::Small6x6, DifficultyTier::Relaxed);
+    let mut browse_pack = current_pack;
     let mut current_level_idx = 0;
     let mut level_select_state = LevelSelectState::default();
     let mut current_board: Board = repo
@@ -57,34 +60,43 @@ async fn main() {
         .to_board();
 
     let mut scene = AppScene::MainMenu;
+    let mut win_recorded = false;
 
     loop {
         clear_background(THEME.bg_dark);
         let screen_w = screen_width();
         let screen_h = screen_height();
         let dt = get_frame_time();
+        let back_pressed = is_key_pressed(KeyCode::Back) || is_key_pressed(KeyCode::Escape);
 
         match scene {
             AppScene::MainMenu => {
                 match render_main_menu(sound.enabled, locales, &textures, screen_w, screen_h) {
                     MenuAction::Play => {
-                        sound.play(SoundTrigger::ButtonClick, game::Theme::City);
-                        current_board = repo
-                            .get_level(current_pack, current_level_idx)
-                            .unwrap()
-                            .to_board();
-                        water_ripples.clear();
-                        scene = AppScene::Playing;
+                        if let Some(level) = repo.get_level(current_pack, current_level_idx) {
+                            sound.play(SoundTrigger::ButtonClick, game::Theme::City);
+                            current_board = level.to_board();
+                            water_ripples.clear();
+                            win_recorded = false;
+                            scene = AppScene::Playing;
+                        }
                     }
                     MenuAction::SelectLevels => {
                         sound.play(SoundTrigger::ButtonClick, game::Theme::City);
+                        browse_pack = current_pack;
                         level_select_state.reset();
                         scene = AppScene::LevelSelect;
                     }
                     MenuAction::ToggleSound => {
                         sound.toggle_sound();
                     }
-                    MenuAction::None => {}
+                    MenuAction::None =>
+                    {
+                        #[cfg(target_os = "android")]
+                        if back_pressed {
+                            android::finish_activity();
+                        }
+                    }
                 }
             }
 
@@ -92,28 +104,34 @@ async fn main() {
                 let mut params = LevelSelectParams {
                     repo: &repo,
                     records: &records,
-                    active_pack: &mut current_pack,
+                    active_pack: &mut browse_pack,
                     state: &mut level_select_state,
                     locales,
                     textures: &textures,
                 };
                 match render_level_select(&mut params, screen_w, screen_h) {
                     LevelSelectAction::SelectLevel(pack, idx) => {
-                        sound.play(SoundTrigger::ButtonClick, game::Theme::City);
-                        current_pack = pack;
-                        current_level_idx = idx;
-                        current_board = repo
-                            .get_level(current_pack, current_level_idx)
-                            .unwrap()
-                            .to_board();
-                        water_ripples.clear();
-                        scene = AppScene::Playing;
+                        if let Some(level) = repo.get_level(pack, idx) {
+                            sound.play(SoundTrigger::ButtonClick, game::Theme::City);
+                            current_pack = pack;
+                            browse_pack = pack;
+                            current_level_idx = idx;
+                            current_board = level.to_board();
+                            water_ripples.clear();
+                            win_recorded = false;
+                            scene = AppScene::Playing;
+                        }
                     }
                     LevelSelectAction::BackToMenu => {
                         sound.play(SoundTrigger::ButtonClick, game::Theme::City);
                         scene = AppScene::MainMenu;
                     }
-                    LevelSelectAction::None => {}
+                    LevelSelectAction::None => {
+                        if back_pressed {
+                            sound.play(SoundTrigger::ButtonClick, game::Theme::City);
+                            scene = AppScene::MainMenu;
+                        }
+                    }
                 }
             }
 
@@ -179,9 +197,8 @@ async fn main() {
                     // Update water ripples
                     water_ripples.update(dt);
 
-                    // Check win transition to victory modal
-                    if current_board.is_won && current_board.exit_animation_progress >= 0.85 {
-                        // Record completion stats
+                    // Persist completion immediately on win so leaving during the exit animation never loses progress
+                    if current_board.is_won && !win_recorded {
                         records
                             .entry((current_pack, current_level_idx))
                             .or_default()
@@ -190,7 +207,11 @@ async fn main() {
                                 current_level.calculate_stars(current_board.move_count),
                             );
                         save_records(&records);
+                        win_recorded = true;
+                    }
 
+                    // Check win transition to victory modal
+                    if current_board.is_won && current_board.exit_animation_progress >= 0.85 {
                         scene = AppScene::LevelComplete;
                     }
                 }
@@ -207,12 +228,14 @@ async fn main() {
                     locales,
                     &textures,
                     screen_w,
+                    screen_h,
                 );
 
                 if scene == AppScene::Playing {
                     match hud_action {
                         HudAction::BackToMenu => {
                             sound.play(SoundTrigger::ButtonClick, current_board.theme);
+                            browse_pack = current_pack;
                             level_select_state.reset();
                             scene = AppScene::LevelSelect;
                         }
@@ -225,11 +248,19 @@ async fn main() {
                             sound.play(SoundTrigger::ButtonClick, current_board.theme);
                             current_board.reset();
                             water_ripples.clear();
+                            win_recorded = false;
                         }
                         HudAction::ToggleSound => {
                             sound.toggle_sound();
                         }
-                        HudAction::None => {}
+                        HudAction::None => {
+                            if back_pressed {
+                                sound.play(SoundTrigger::ButtonClick, current_board.theme);
+                                browse_pack = current_pack;
+                                level_select_state.reset();
+                                scene = AppScene::LevelSelect;
+                            }
+                        }
                     }
                 }
 
@@ -248,27 +279,38 @@ async fn main() {
                         screen_h,
                     ) {
                         WinModalAction::NextLevel => {
-                            sound.play(SoundTrigger::ButtonClick, current_board.theme);
-                            current_level_idx += 1;
-                            current_board = repo
-                                .get_level(current_pack, current_level_idx)
-                                .unwrap()
-                                .to_board();
-                            water_ripples.clear();
-                            scene = AppScene::Playing;
+                            if let Some(next_level) =
+                                repo.get_level(current_pack, current_level_idx + 1)
+                            {
+                                sound.play(SoundTrigger::ButtonClick, current_board.theme);
+                                current_level_idx += 1;
+                                current_board = next_level.to_board();
+                                water_ripples.clear();
+                                win_recorded = false;
+                                scene = AppScene::Playing;
+                            }
                         }
                         WinModalAction::Replay => {
                             sound.play(SoundTrigger::ButtonClick, current_board.theme);
                             current_board.reset();
                             water_ripples.clear();
+                            win_recorded = false;
                             scene = AppScene::Playing;
                         }
                         WinModalAction::LevelSelect => {
                             sound.play(SoundTrigger::ButtonClick, current_board.theme);
+                            browse_pack = current_pack;
                             level_select_state.reset();
                             scene = AppScene::LevelSelect;
                         }
-                        WinModalAction::None => {}
+                        WinModalAction::None => {
+                            if back_pressed {
+                                sound.play(SoundTrigger::ButtonClick, current_board.theme);
+                                browse_pack = current_pack;
+                                level_select_state.reset();
+                                scene = AppScene::LevelSelect;
+                            }
+                        }
                     }
                 }
             }

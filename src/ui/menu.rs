@@ -41,13 +41,15 @@ pub fn render_main_menu(
     }
 
     // 2. Title Typography (Large, Punchy with Shadow)
+    let text_max_w = (screen_w - metrics.s(32.0)).max(1.0);
     let title = &locales.menu.title;
     let title_font_size = metrics.s(48.0);
     let title_y = badge_y + badge_sz + metrics.s(44.0);
-    textures.draw_text_with_shadow(
+    textures.draw_text_with_shadow_fitted(
         title,
         screen_w / 2.0,
         title_y,
+        text_max_w,
         ShadowTextStyle::new(
             title_font_size,
             THEME.text_primary,
@@ -59,10 +61,11 @@ pub fn render_main_menu(
     let subtitle = &locales.menu.subtitle;
     let sub_font_size = metrics.s(22.0);
     let sub_y = title_y + metrics.s(34.0);
-    textures.draw_text_centered(
+    textures.draw_text_centered_fitted(
         subtitle,
         screen_w / 2.0,
         sub_y,
+        text_max_w,
         sub_font_size,
         THEME.accent_blue,
     );
@@ -71,10 +74,14 @@ pub fn render_main_menu(
     let btn_w = (screen_w * 0.82).min(metrics.s(380.0));
     let btn_h = metrics.s(64.0);
     let btn_x = (screen_w - btn_w) / 2.0;
-    let mut btn_y = (sub_y + metrics.s(64.0)).max(screen_h * 0.48);
     let btn_font_size = metrics.s(24.0);
     let btn_border = metrics.s(2.0).max(1.5);
     let spacing = metrics.s(18.0);
+    let buttons_total_h = btn_h * 3.0 + spacing * 2.0;
+    let max_btn_y = (screen_h - buttons_total_h - metrics.s(20.0)).max(sub_y + metrics.s(20.0));
+    let mut btn_y = (sub_y + metrics.s(64.0))
+        .max(screen_h * 0.48)
+        .min(max_btn_y);
 
     let btn_style = |bg_color| ButtonStyle {
         bg_color,

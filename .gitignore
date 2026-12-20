@@ -6,6 +6,9 @@
 # WebAssembly build outputs
 parking-escape.wasm
 
+# Local save data
+save_data.json
+
 # Python artifacts
 __pycache__/
 *.py[cod]

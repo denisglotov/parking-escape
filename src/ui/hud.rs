@@ -12,6 +12,7 @@ pub enum HudAction {
     ToggleSound,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_hud(
     level: &LevelData,
     moves: u32,
@@ -20,9 +21,10 @@ pub fn render_hud(
     locales: &LocaleStrings,
     textures: &TextureStore,
     screen_w: f32,
+    screen_h: f32,
 ) -> HudAction {
     let mut action = HudAction::None;
-    let metrics = UiMetrics::new(screen_w, 800.0);
+    let metrics = UiMetrics::new(screen_w, screen_h);
     let hud_h = metrics.hud_height;
 
     // Background bar
@@ -55,33 +57,11 @@ pub fn render_hud(
         action = HudAction::BackToMenu;
     }
 
-    // Level Title in center (Prominent & Clear)
-    let title_text = locales.hud.format_level(level.id);
-    let title_font_size = metrics.s(30.0);
-    let title_y = btn_y + metrics.s(20.0);
-    textures.draw_text_centered(
-        &title_text,
-        screen_w / 2.0,
-        title_y,
-        title_font_size,
-        THEME.text_primary,
-    );
-
-    // Moves vs Par moves
-    let stats_str = locales.hud.format_stats(moves, level.par_moves);
-    let stats_font_size = metrics.s(19.0);
-    let stats_y = btn_y + metrics.s(44.0);
-    textures.draw_text_centered(
-        &stats_str,
-        screen_w / 2.0,
-        stats_y,
-        stats_font_size,
-        THEME.text_secondary,
-    );
-
     // Right Buttons: Sound, Reset, Undo
     let btn_spacing = metrics.s(8.0);
-    let mut right_x = screen_w - btn_pad_x - btn_size;
+    let sound_x = screen_w - btn_pad_x - btn_size;
+    let reset_x = sound_x - btn_size - btn_spacing;
+    let undo_x = reset_x - btn_size - btn_spacing;
 
     // Sound Toggle Button
     let sound_tex = if sound_enabled {
@@ -91,37 +71,63 @@ pub fn render_hud(
     };
     if textures.draw_icon_button(
         sound_tex,
-        Rect::new(right_x, btn_y, btn_size, btn_size),
+        Rect::new(sound_x, btn_y, btn_size, btn_size),
         true,
         is_mouse_down,
         mouse_pos,
     ) {
         action = HudAction::ToggleSound;
     }
-    right_x -= btn_size + btn_spacing;
 
     // Reset Button
     if textures.draw_icon_button(
         "icon_reset",
-        Rect::new(right_x, btn_y, btn_size, btn_size),
+        Rect::new(reset_x, btn_y, btn_size, btn_size),
         true,
         is_mouse_down,
         mouse_pos,
     ) {
         action = HudAction::Reset;
     }
-    right_x -= btn_size + btn_spacing;
 
     // Undo Button
     if textures.draw_icon_button(
         "icon_undo",
-        Rect::new(right_x, btn_y, btn_size, btn_size),
+        Rect::new(undo_x, btn_y, btn_size, btn_size),
         can_undo,
         is_mouse_down,
         mouse_pos,
     ) {
         action = HudAction::Undo;
     }
+
+    // Center title & stats constrained to the safe horizontal band between left/right buttons
+    let text_pad = metrics.s(10.0);
+    let text_bounds = (btn_pad_x + btn_size + text_pad, undo_x - text_pad);
+
+    let title_text = locales.hud.format_level(level.id);
+    let title_font_size = metrics.s(30.0);
+    let title_y = btn_y + metrics.s(20.0);
+    textures.draw_text_in_band(
+        &title_text,
+        screen_w / 2.0,
+        title_y,
+        text_bounds,
+        title_font_size,
+        THEME.text_primary,
+    );
+
+    let stats_str = locales.hud.format_stats(moves, level.par_moves);
+    let stats_font_size = metrics.s(19.0);
+    let stats_y = btn_y + metrics.s(44.0);
+    textures.draw_text_in_band(
+        &stats_str,
+        screen_w / 2.0,
+        stats_y,
+        text_bounds,
+        stats_font_size,
+        THEME.text_secondary,
+    );
 
     action
 }

@@ -90,10 +90,12 @@ pub fn draw_ui_button(
         style.text_color
     };
 
-    textures.draw_text_centered(
+    let text_pad = (bounds.w * 0.08).clamp(8.0, 20.0);
+    textures.draw_text_centered_fitted(
         label,
         bounds.x + bounds.w / 2.0,
         bounds.y + bounds.h / 2.0,
+        (bounds.w - text_pad * 2.0).max(1.0),
         style.font_size,
         text_col,
     );
@@ -161,6 +163,18 @@ impl TextureStore {
         measure_text(text, Some(&self.font), Self::BASE_FONT_SIZE, scale)
     }
 
+    pub fn fitted_font_size(&self, text: &str, font_size: f32, max_w: f32) -> f32 {
+        if max_w <= 0.0 {
+            return font_size;
+        }
+        let dim = self.measure_text(text, font_size);
+        if dim.width > max_w && dim.width > 0.0 {
+            font_size * (max_w / dim.width)
+        } else {
+            font_size
+        }
+    }
+
     pub fn draw_text_centered(&self, text: &str, cx: f32, cy: f32, font_size: f32, color: Color) {
         let dim = self.measure_text(text, font_size);
         self.draw_text(
@@ -170,6 +184,42 @@ impl TextureStore {
             font_size,
             color,
         );
+    }
+
+    pub fn draw_text_centered_fitted(
+        &self,
+        text: &str,
+        cx: f32,
+        cy: f32,
+        max_w: f32,
+        font_size: f32,
+        color: Color,
+    ) {
+        let size = self.fitted_font_size(text, font_size, max_w);
+        self.draw_text_centered(text, cx, cy, size, color);
+    }
+
+    /// Draws text centered at `preferred_cx` when it fits symmetrically within `x_bounds`,
+    /// otherwise centers and scales it to fit inside `x_bounds`.
+    pub fn draw_text_in_band(
+        &self,
+        text: &str,
+        preferred_cx: f32,
+        cy: f32,
+        x_bounds: (f32, f32),
+        font_size: f32,
+        color: Color,
+    ) {
+        let (left, right) = x_bounds;
+        let band_w = (right - left).max(1.0);
+        let dim = self.measure_text(text, font_size);
+        let sym_half = (preferred_cx - left).min(right - preferred_cx).max(0.0);
+        let (cx, max_w) = if dim.width <= sym_half * 2.0 {
+            (preferred_cx, sym_half * 2.0)
+        } else {
+            ((left + right) / 2.0, band_w)
+        };
+        self.draw_text_centered_fitted(text, cx, cy, max_w, font_size, color);
     }
 
     pub fn draw_text_with_shadow(&self, text: &str, cx: f32, cy: f32, style: ShadowTextStyle) {
@@ -184,6 +234,18 @@ impl TextureStore {
             style.shadow_color,
         );
         self.draw_text(text, x, y, style.font_size, style.color);
+    }
+
+    pub fn draw_text_with_shadow_fitted(
+        &self,
+        text: &str,
+        cx: f32,
+        cy: f32,
+        max_w: f32,
+        mut style: ShadowTextStyle,
+    ) {
+        style.font_size = self.fitted_font_size(text, style.font_size, max_w);
+        self.draw_text_with_shadow(text, cx, cy, style);
     }
 
     pub fn get(&self, name: &str) -> Option<Texture2D> {

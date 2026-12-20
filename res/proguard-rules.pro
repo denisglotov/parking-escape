@@ -6,12 +6,6 @@
 -keep public class org.dymka.parkingescape.MainActivity {
     public *;
 }
--keep public class org.dymka.debug.parkingescape.MainActivity {
-    public *;
-}
--keep public class * extends android.app.NativeActivity {
-    public *;
-}
 
 # Keep JNI bindings for miniquad / Macroquad
 -keep public class quad_native.QuadNative {

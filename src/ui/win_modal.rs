@@ -53,12 +53,14 @@ pub fn render_win_modal(
     let is_mouse_down = is_mouse_button_pressed(MouseButton::Left);
 
     // Title: LEVEL CLEARED! (Big Celebration)
+    let text_max_w = (modal_w - metrics.s(32.0)).max(1.0);
     let title = &locales.win_modal.title;
     let title_font_size = metrics.s(38.0);
-    textures.draw_text_with_shadow(
+    textures.draw_text_with_shadow_fitted(
         title,
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(50.0),
+        text_max_w,
         ShadowTextStyle::new(
             title_font_size,
             THEME.accent_green,
@@ -85,10 +87,11 @@ pub fn render_win_modal(
         .win_modal
         .format_completed(moves_taken, level.par_moves);
     let stats_font = metrics.s(24.0);
-    textures.draw_text_centered(
+    textures.draw_text_centered_fitted(
         &stats_text,
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(176.0),
+        text_max_w,
         stats_font,
         THEME.text_secondary,
     );
@@ -97,10 +100,11 @@ pub fn render_win_modal(
         .win_modal
         .rating_evaluation(moves_taken, level.par_moves);
     let eval_font = metrics.s(22.0);
-    textures.draw_text_centered(
+    textures.draw_text_centered_fitted(
         rating_eval,
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(214.0),
+        text_max_w,
         eval_font,
         THEME.accent_gold,
     );

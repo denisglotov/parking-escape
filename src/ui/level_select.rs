@@ -164,10 +164,11 @@ pub fn render_level_select(
     // 1. Render Level Grid Cards (Underneath top/bottom masks)
     // ==========================================
     if levels.is_empty() {
-        textures.draw_text_centered(
+        textures.draw_text_centered_fitted(
             &locales.level_select.generating_levels,
             screen_w / 2.0,
             grid_top + viewport_h / 2.0,
+            (screen_w - metrics.s(32.0)).max(1.0),
             metrics.s(20.0),
             THEME.text_secondary,
         );
@@ -421,10 +422,13 @@ pub fn render_level_select(
     } else {
         THEME.text_primary
     };
-    textures.draw_text(
+    let back_text_left = btn_pad_x + icon_sz + metrics.s(12.0);
+    let back_text_right = btn_pad_x + btn_w - metrics.s(8.0);
+    textures.draw_text_centered_fitted(
         &locales.level_select.back,
-        btn_pad_x + icon_sz + metrics.s(14.0),
-        btn_y + btn_h / 2.0 + metrics.s(6.0),
+        (back_text_left + back_text_right) / 2.0,
+        btn_y + btn_h / 2.0,
+        (back_text_right - back_text_left).max(1.0),
         back_text_size,
         back_color,
     );
@@ -435,10 +439,14 @@ pub fn render_level_select(
 
     let header_title = &locales.level_select.title;
     let title_font_size = metrics.s(28.0);
-    textures.draw_text_centered(
+    textures.draw_text_in_band(
         header_title,
         screen_w / 2.0,
         header_h / 2.0,
+        (
+            btn_pad_x + btn_w + metrics.s(12.0),
+            screen_w - metrics.s(16.0),
+        ),
         title_font_size,
         THEME.text_primary,
     );

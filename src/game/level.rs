@@ -144,12 +144,41 @@ impl GameProgress {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn get_save_file_paths() -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+
+    #[cfg(target_os = "android")]
+    if let Some(android_files) = crate::android::files_dir() {
+        let _ = std::fs::create_dir_all(&android_files);
+        paths.push(android_files.join("parkingescape_save.json"));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .or_else(|_| std::env::var("APPDATA"));
+        if let Ok(home) = home {
+            paths.push(std::path::PathBuf::from(home).join(".parkingescape_save.json"));
+        }
+        paths.push(std::path::PathBuf::from("save_data.json"));
+        paths.push(std::env::temp_dir().join("parkingescape_save.json"));
+    }
+
+    paths
+}
+
 pub fn save_records(records: &HashMap<(PackKey, usize), LevelRecord>) {
     let progress = GameProgress::from_records(records);
     if let Ok(json) = serde_json::to_string(&progress) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = std::fs::write("save_data.json", json);
+            for path in get_save_file_paths() {
+                if std::fs::write(&path, &json).is_ok() {
+                    break;
+                }
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -161,9 +190,11 @@ pub fn save_records(records: &HashMap<(PackKey, usize), LevelRecord>) {
 pub fn load_records() -> HashMap<(PackKey, usize), LevelRecord> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Ok(content) = std::fs::read_to_string("save_data.json") {
-            if let Ok(progress) = serde_json::from_str::<GameProgress>(&content) {
-                return progress.to_records();
+        for path in get_save_file_paths() {
+            if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Ok(progress) = serde_json::from_str::<GameProgress>(&content) {
+                    return progress.to_records();
+                }
             }
         }
     }

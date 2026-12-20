@@ -4,8 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-    branches:
-      - master
   workflow_dispatch:
 
 concurrency:
@@ -51,7 +49,7 @@ jobs:
           path: web
 
       - name: Upload WASM Build Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: parkingescape-wasm
           path: web/parking-escape.wasm
@@ -102,7 +100,7 @@ jobs:
 
           # Accept licenses and ensure required platform and build-tools are installed
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;26.1.10909125"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
 
           # Resolve and export NDK_HOME for cargo-quad-apk
           NDK_PATH=$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | tail -n 1)
@@ -116,7 +114,7 @@ jobs:
 
       - name: Install bundletool
         run: |
-          sudo curl -fsSL -o /usr/local/bin/bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          sudo curl -fsSL -o /usr/local/bin/bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
           sudo tee /usr/local/bin/bundletool > /dev/null << 'EOF'
           #!/bin/sh
           exec java -jar /usr/local/bin/bundletool.jar "$@"
@@ -183,7 +181,7 @@ jobs:
           jarsigner -verify target/android-artifacts/release/apk/parkingescape.aab
 
       - name: Upload Android Build Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: parkingescape-android-release
           path: |

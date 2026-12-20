@@ -198,12 +198,11 @@ fn query_android_jni_locale() -> Option<String> {
         let call_static_object_method = (**env).CallStaticObjectMethod?;
         let get_method_id = (**env).GetMethodID?;
         let call_object_method = (**env).CallObjectMethod?;
-        let get_string_utf_chars = (**env).GetStringUTFChars?;
-        let release_string_utf_chars = (**env).ReleaseStringUTFChars?;
 
         let locale_class_name = std::ffi::CString::new("java/util/Locale").ok()?;
         let locale_class = find_class(env, locale_class_name.as_ptr());
-        if locale_class.is_null() {
+        if crate::android::clear_exception(env) || locale_class.is_null() {
+            crate::android::delete_local_ref(env, locale_class);
             return None;
         }
 
@@ -215,12 +214,15 @@ fn query_android_jni_locale() -> Option<String> {
             get_default_name.as_ptr(),
             get_default_sig.as_ptr(),
         );
-        if get_default_mid.is_null() {
+        if crate::android::clear_exception(env) || get_default_mid.is_null() {
+            crate::android::delete_local_ref(env, locale_class);
             return None;
         }
 
         let default_locale = call_static_object_method(env, locale_class, get_default_mid);
-        if default_locale.is_null() {
+        if crate::android::clear_exception(env) || default_locale.is_null() {
+            crate::android::delete_local_ref(env, default_locale);
+            crate::android::delete_local_ref(env, locale_class);
             return None;
         }
 
@@ -232,29 +234,21 @@ fn query_android_jni_locale() -> Option<String> {
             to_lang_tag_name.as_ptr(),
             to_lang_tag_sig.as_ptr(),
         );
-        if to_lang_tag_mid.is_null() {
+        crate::android::delete_local_ref(env, locale_class);
+        if crate::android::clear_exception(env) || to_lang_tag_mid.is_null() {
+            crate::android::delete_local_ref(env, default_locale);
             return None;
         }
 
         let jstr = call_object_method(env, default_locale, to_lang_tag_mid);
-        if jstr.is_null() {
+        crate::android::delete_local_ref(env, default_locale);
+        if crate::android::clear_exception(env) || jstr.is_null() {
+            crate::android::delete_local_ref(env, jstr);
             return None;
         }
 
-        let cstr_ptr = get_string_utf_chars(env, jstr as _, std::ptr::null_mut());
-        if cstr_ptr.is_null() {
-            return None;
-        }
-
-        let result = std::ffi::CStr::from_ptr(cstr_ptr)
-            .to_str()
-            .ok()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-
-        release_string_utf_chars(env, jstr as _, cstr_ptr);
-
+        let result = crate::android::jstring_to_string(env, jstr);
+        crate::android::delete_local_ref(env, jstr);
         result
     }
 }

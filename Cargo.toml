@@ -21,14 +21,14 @@ version_name = "0.2.0"
 
 android_version = 36
 target_sdk_version = 36
-min_sdk_version = 23
-assets = "assets/"
+min_sdk_version = 24
 res = "res"
 icon = "@mipmap/ic_launcher"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.application_attributes]
 "android:localeConfig" = "@xml/locales_config"
+"android:extractNativeLibs" = "false"
 
 [package.metadata.android.activity_attributes]
 "android:exported" = "true"
