@@ -1,6 +1,6 @@
 [package]
 name = "parkingescape"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["Dymka"]
 description = "Parking Escape - Dynamic Sliding-Block Logic Puzzle Game"
@@ -17,7 +17,7 @@ macroquad = { version = "0.4", features = ["audio"] }
 package_name = "org.dymka.parkingescape"
 label = "Parking Escape"
 version_code = 1
-version_name = "0.2.0"
+version_name = "1.0.0"
 
 android_version = 36
 target_sdk_version = 36
