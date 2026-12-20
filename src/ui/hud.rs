@@ -1,3 +1,4 @@
+use super::festive_fx::render_fairy_lights_line;
 use super::{TextureStore, UiMetrics, THEME};
 use crate::game::i18n::LocaleStrings;
 use crate::game::level::LevelData;
@@ -36,7 +37,23 @@ pub fn render_hud(
         screen_w,
         hud_h,
         border_thick,
-        Color::new(0.2, 0.24, 0.32, 0.6),
+        Color::new(
+            THEME.accent_gold.r,
+            THEME.accent_gold.g,
+            THEME.accent_gold.b,
+            0.45,
+        ),
+    );
+    let bulb_count = ((screen_w / metrics.s(54.0)).round() as usize).clamp(6, 22);
+    render_fairy_lights_line(
+        metrics.s(12.0),
+        hud_h,
+        screen_w - metrics.s(12.0),
+        hud_h,
+        bulb_count,
+        metrics.s(2.4).max(1.8),
+        get_time() as f32,
+        1.2,
     );
 
     let mouse_pos = mouse_position();

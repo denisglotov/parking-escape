@@ -4,8 +4,8 @@
   "description": "Parking Escape - dynamic sliding-block logic puzzle game written in Rust & Macroquad, compiled to WebAssembly.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#080C14",
-  "theme_color": "#080C14",
+  "background_color": "#091122",
+  "theme_color": "#091122",
   "icons": [
     {
       "src": "icon-192.png",

@@ -1,4 +1,5 @@
 use super::background::render_nature_background;
+use super::festive_fx::{render_fairy_lights_line, render_snowfall};
 use super::water_fx::{compute_vessel_buoyancy, WaterRippleManager};
 use super::{BoardLayout, TextureStore, THEME};
 use crate::game::board::{Board, ExitSide};
@@ -22,13 +23,13 @@ pub fn render_board(
 
     // 2. Draw outer drop shadow for the board
     let shadow_col = match board.theme {
-        Theme::Marine => Color::new(0.01, 0.12, 0.22, 0.45),
-        Theme::City => Color::new(0.0, 0.0, 0.0, 0.45),
-        Theme::Railroad => Color::new(0.0, 0.0, 0.0, 0.52),
+        Theme::Marine => Color::new(0.01, 0.08, 0.18, 0.50),
+        Theme::City => Color::new(0.02, 0.05, 0.12, 0.48),
+        Theme::Railroad => Color::new(0.02, 0.05, 0.12, 0.54),
     };
     draw_rectangle(ox - 6.0, oy - 4.0, bw + 12.0, bh + 14.0, shadow_col);
 
-    // 3. Draw Tiled Ground (Marine Water, Asphalt, or Ballast Tracks)
+    // 3. Draw Tiled Ground (Winter Arctic Water, Frosted Asphalt, or Snow-Dusted Ballast Tracks)
     match board.theme {
         Theme::Marine => {
             if let Some(water_tex) = textures.get(board.theme.ground_texture_key()) {
@@ -36,24 +37,24 @@ pub fn render_board(
                     &water_tex,
                     ox,
                     oy,
-                    WHITE,
+                    Color::new(0.76, 0.90, 0.98, 1.0),
                     DrawTextureParams {
                         dest_size: Some(vec2(bw, bh)),
                         ..Default::default()
                     },
                 );
             } else {
-                draw_rectangle(ox, oy, bw, bh, Color::new(0.15, 0.46, 0.70, 1.0));
+                draw_rectangle(ox, oy, bw, bh, Color::new(0.10, 0.36, 0.54, 1.0));
             }
 
-            // Draw Subtle Lighter Marine Water Grid Lines
+            // Draw Subtle Icy Winter Water Grid Lines
             for gx in 0..=board.width {
                 let x = ox + gx as f32 * cs;
-                draw_line(x, oy, x, oy + bh, 1.0, Color::new(0.50, 0.75, 1.0, 0.22));
+                draw_line(x, oy, x, oy + bh, 1.0, Color::new(0.70, 0.90, 1.0, 0.24));
             }
             for gy in 0..=board.height {
                 let y = oy + gy as f32 * cs;
-                draw_line(ox, y, ox + bw, y, 1.0, Color::new(0.50, 0.75, 1.0, 0.22));
+                draw_line(ox, y, ox + bw, y, 1.0, Color::new(0.70, 0.90, 1.0, 0.24));
             }
 
             // Mooring dots at intersections
@@ -61,7 +62,7 @@ pub fn render_board(
                 for gy in 1..board.height {
                     let mx = ox + gx as f32 * cs;
                     let my = oy + gy as f32 * cs;
-                    draw_circle(mx, my, 2.0, Color::new(0.65, 0.85, 1.0, 0.35));
+                    draw_circle(mx, my, 2.0, Color::new(0.80, 0.94, 1.0, 0.40));
                 }
             }
 
@@ -74,31 +75,31 @@ pub fn render_board(
                     &ground_tex,
                     ox,
                     oy,
-                    WHITE,
+                    Color::new(0.86, 0.92, 1.0, 1.0),
                     DrawTextureParams {
                         dest_size: Some(vec2(bw, bh)),
                         ..Default::default()
                     },
                 );
             } else {
-                draw_rectangle(ox, oy, bw, bh, Color::new(0.30, 0.28, 0.26, 1.0));
+                draw_rectangle(ox, oy, bw, bh, Color::new(0.24, 0.26, 0.30, 1.0));
             }
 
-            // Draw Wooden Cross-Ties (Sleepers) across grid cells (dark creosote timber)
-            let tie_col = Color::new(0.24, 0.16, 0.10, 0.85);
-            let tie_shine = Color::new(0.34, 0.22, 0.14, 0.50);
+            // Draw Frost-Dusted Wooden Cross-Ties (Sleepers) across grid cells
+            let tie_col = Color::new(0.22, 0.16, 0.12, 0.85);
+            let tie_frost = Color::new(0.82, 0.90, 0.98, 0.38);
             for gx in 0..board.width {
                 for gy in 0..board.height {
                     let cx = ox + gx as f32 * cs;
                     let cy = oy + gy as f32 * cs;
 
-                    // Horizontal sleepers
+                    // Horizontal sleepers with light winter frost on top edge
                     let tie_w = cs * 0.76;
                     let tie_h = cs * 0.12;
                     for t_idx in 0..3 {
                         let ty = cy + (0.22 + t_idx as f32 * 0.28) * cs;
                         draw_rectangle(cx + cs * 0.12, ty, tie_w, tie_h, tie_col);
-                        draw_rectangle(cx + cs * 0.12, ty, tie_w, tie_h * 0.35, tie_shine);
+                        draw_rectangle(cx + cs * 0.12, ty, tie_w, tie_h * 0.35, tie_frost);
                     }
                 }
             }
@@ -205,6 +206,49 @@ pub fn render_board(
     draw_rectangle(ox - curb_thick, oy, curb_thick, bh, curb_side);
     draw_rectangle(ox + bw, oy, curb_thick, bh, curb_side);
 
+    // Crisp winter snow dusting along the top bevel of the horizontal curbs
+    let snow_strip_h = (curb_thick * 0.34).max(2.0);
+    let snow_col = Color::new(0.92, 0.96, 1.0, 0.78);
+    draw_rectangle(
+        ox - curb_thick,
+        oy - curb_thick,
+        bw + curb_thick * 2.0,
+        snow_strip_h,
+        snow_col,
+    );
+    draw_rectangle(
+        ox - curb_thick,
+        oy + bh,
+        bw + curb_thick * 2.0,
+        snow_strip_h * 0.85,
+        Color::new(0.90, 0.95, 1.0, 0.55),
+    );
+
+    // Festive twinkling New Year string lights along top & bottom curbs
+    let time = get_time() as f32;
+    let curb_bulbs = (board.width as usize).clamp(5, 12);
+    let bulb_r = (curb_thick * 0.22).clamp(1.8, 3.2);
+    render_fairy_lights_line(
+        ox,
+        oy - curb_thick * 0.45,
+        ox + bw,
+        oy - curb_thick * 0.45,
+        curb_bulbs,
+        bulb_r,
+        time,
+        0.0,
+    );
+    render_fairy_lights_line(
+        ox,
+        oy + bh + curb_thick * 0.55,
+        ox + bw,
+        oy + bh + curb_thick * 0.55,
+        curb_bulbs,
+        bulb_r,
+        time,
+        2.1,
+    );
+
     // Mooring bollards along piers for Marine theme
     if board.theme == Theme::Marine {
         let bollard_rad = curb_thick * 0.32;
@@ -243,6 +287,15 @@ pub fn render_board(
 
     // 7. Draw Vessels / Vehicles
     render_vehicles(board, layout, textures);
+
+    // 8. Gentle ambient winter snowfall across the playfield (subtle so gameplay stays crisp)
+    let snow_area = Rect::new(
+        0.0,
+        layout.hud_height,
+        layout.screen_width,
+        (layout.screen_height - layout.hud_height).max(1.0),
+    );
+    render_snowfall(snow_area, get_time() as f32, 34, 0.52);
 }
 
 fn render_obstacles(

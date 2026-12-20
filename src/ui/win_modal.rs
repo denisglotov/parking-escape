@@ -1,3 +1,4 @@
+use super::festive_fx::{render_fairy_lights_line, render_fireworks_overlay, render_snowfall};
 use super::{draw_ui_button, ButtonStyle, ShadowTextStyle, TextureStore, UiMetrics, THEME};
 use crate::game::i18n::LocaleStrings;
 use crate::game::level::LevelData;
@@ -23,21 +24,24 @@ pub fn render_win_modal(
     let mut action = WinModalAction::None;
     let metrics = UiMetrics::new(screen_w, screen_h);
 
-    // Semi-transparent backdrop overlay
+    // Semi-transparent midnight backdrop overlay with celebratory New Year fireworks
+    let time = get_time() as f32;
     draw_rectangle(
         0.0,
         0.0,
         screen_w,
         screen_h,
-        Color::new(0.0, 0.0, 0.0, 0.75),
+        Color::new(0.02, 0.04, 0.10, 0.78),
     );
+    render_snowfall(Rect::new(0.0, 0.0, screen_w, screen_h), time, 28, 0.65);
+    render_fireworks_overlay(screen_w, screen_h, time);
 
     let modal_w = (screen_w * 0.90).min(metrics.s(480.0));
     let modal_h = metrics.s(430.0);
     let modal_x = (screen_w - modal_w) / 2.0;
     let modal_y = (screen_h - modal_h) / 2.0;
 
-    // Modal card background & border
+    // Modal card background & festive double golden border
     draw_rectangle(modal_x, modal_y, modal_w, modal_h, THEME.card_bg);
     let modal_border = (2.5 * metrics.scale).max(2.0);
     draw_rectangle_lines(
@@ -47,6 +51,30 @@ pub fn render_win_modal(
         modal_h,
         modal_border,
         THEME.accent_gold,
+    );
+    let inner_pad = metrics.s(5.0);
+    draw_rectangle_lines(
+        modal_x + inner_pad,
+        modal_y + inner_pad,
+        modal_w - inner_pad * 2.0,
+        modal_h - inner_pad * 2.0,
+        (1.0 * metrics.scale).max(1.0),
+        Color::new(
+            THEME.accent_gold.r,
+            THEME.accent_gold.g,
+            THEME.accent_gold.b,
+            0.35,
+        ),
+    );
+    render_fairy_lights_line(
+        modal_x + metrics.s(18.0),
+        modal_y,
+        modal_x + modal_w - metrics.s(18.0),
+        modal_y,
+        9,
+        metrics.s(2.6).max(2.0),
+        time,
+        0.5,
     );
 
     let mouse_pos = mouse_position();
@@ -63,8 +91,8 @@ pub fn render_win_modal(
         text_max_w,
         ShadowTextStyle::new(
             title_font_size,
-            THEME.accent_green,
-            Color::new(0.0, 0.0, 0.0, 0.5),
+            THEME.accent_gold,
+            Color::new(0.0, 0.0, 0.0, 0.55),
             metrics.s(2.5),
         ),
     );

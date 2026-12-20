@@ -52,9 +52,9 @@ pub fn render_nature_background(board: &Board, layout: &BoardLayout, textures: &
         }
     } else {
         let fallback_color = match board.theme {
-            Theme::Marine => Color::new(0.12, 0.38, 0.58, 1.0),
-            Theme::City => Color::new(0.12, 0.22, 0.14, 1.0),
-            Theme::Railroad => Color::new(0.20, 0.38, 0.22, 1.0),
+            Theme::Marine => Color::new(0.06, 0.18, 0.30, 1.0),
+            Theme::City => Color::new(0.08, 0.13, 0.22, 1.0),
+            Theme::Railroad => Color::new(0.10, 0.15, 0.25, 1.0),
         };
         draw_rectangle(0.0, start_y, sw, area_h, fallback_color);
     }

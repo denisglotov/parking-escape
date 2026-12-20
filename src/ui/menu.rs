@@ -1,3 +1,4 @@
+use super::festive_fx::{render_badge_starburst, render_fairy_lights_line, render_snowfall};
 use super::{draw_ui_button, ButtonStyle, ShadowTextStyle, TextureStore, UiMetrics, THEME};
 use crate::game::i18n::LocaleStrings;
 use macroquad::prelude::*;
@@ -24,9 +25,33 @@ pub fn render_main_menu(
 
     draw_rectangle(0.0, 0.0, screen_w, screen_h, THEME.bg_dark);
 
-    // 1. Parking Badge Logo
-    let badge_sz = metrics.s(96.0);
-    let badge_y = (screen_h * 0.14).max(metrics.s(32.0));
+    let time = get_time() as f32;
+    // Ambient New Year snowfall across the menu backdrop
+    render_snowfall(Rect::new(0.0, 0.0, screen_w, screen_h), time, 46, 0.78);
+
+    // Subtle festive fairy-light garland along the top edge
+    let bulb_count = ((screen_w / metrics.s(42.0)).round() as usize).clamp(7, 24);
+    let garland_y = metrics.s(10.0);
+    render_fairy_lights_line(
+        metrics.s(12.0),
+        garland_y,
+        screen_w - metrics.s(12.0),
+        garland_y,
+        bulb_count,
+        metrics.s(3.2).max(2.2),
+        time,
+        0.0,
+    );
+
+    // 1. Parking Badge Logo with festive golden starburst glow
+    let badge_sz = metrics.s(104.0);
+    let badge_y = (screen_h * 0.14).max(metrics.s(36.0));
+    render_badge_starburst(
+        screen_w / 2.0,
+        badge_y + badge_sz / 2.0,
+        badge_sz * 0.72,
+        time,
+    );
     if let Some(badge_tex) = textures.get("badge_parking") {
         draw_texture_ex(
             &badge_tex,
@@ -67,7 +92,7 @@ pub fn render_main_menu(
         sub_y,
         text_max_w,
         sub_font_size,
-        THEME.accent_blue,
+        THEME.accent_gold,
     );
 
     // 3. Menu Buttons (Bigger, Generous Touch Targets)

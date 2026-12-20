@@ -1,4 +1,5 @@
 pub mod background;
+pub mod festive_fx;
 pub mod hud;
 pub mod level_select;
 pub mod menu;
@@ -24,15 +25,15 @@ pub struct UITheme {
 }
 
 pub const THEME: UITheme = UITheme {
-    bg_dark: Color::new(0.07, 0.08, 0.10, 1.0),
-    surface: Color::new(0.12, 0.14, 0.18, 1.0),
-    surface_hover: Color::new(0.18, 0.22, 0.28, 1.0),
-    card_bg: Color::new(0.15, 0.17, 0.22, 1.0),
-    accent_blue: Color::new(0.23, 0.51, 0.96, 1.0),
-    accent_gold: Color::new(0.96, 0.62, 0.04, 1.0),
-    accent_green: Color::new(0.06, 0.73, 0.51, 1.0),
-    text_primary: Color::new(0.96, 0.97, 0.99, 1.0),
-    text_secondary: Color::new(0.80, 0.84, 0.90, 1.0),
+    bg_dark: Color::new(0.035, 0.065, 0.135, 1.0),
+    surface: Color::new(0.065, 0.115, 0.215, 1.0),
+    surface_hover: Color::new(0.115, 0.190, 0.335, 1.0),
+    card_bg: Color::new(0.090, 0.150, 0.270, 1.0),
+    accent_blue: Color::new(0.32, 0.66, 0.98, 1.0),
+    accent_gold: Color::new(0.98, 0.78, 0.24, 1.0),
+    accent_green: Color::new(0.10, 0.58, 0.40, 1.0),
+    text_primary: Color::new(0.97, 0.98, 1.00, 1.0),
+    text_secondary: Color::new(0.75, 0.85, 0.96, 1.0),
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -75,13 +76,23 @@ pub fn draw_ui_button(
     };
 
     draw_rectangle(bounds.x, bounds.y, bounds.w, bounds.h, fill);
+    let border_col = if hovered {
+        Color::new(
+            THEME.accent_gold.r,
+            THEME.accent_gold.g,
+            THEME.accent_gold.b,
+            0.85,
+        )
+    } else {
+        Color::new(0.75, 0.88, 1.0, 0.28)
+    };
     draw_rectangle_lines(
         bounds.x,
         bounds.y,
         bounds.w,
         bounds.h,
         style.border_width,
-        Color::new(1.0, 1.0, 1.0, if hovered { 0.5 } else { 0.2 }),
+        border_col,
     );
 
     let text_col = if hovered {
@@ -280,14 +291,19 @@ impl TextureStore {
 
         draw_rectangle(rect.x, rect.y, rect.w, rect.h, bg_color);
         let border_width = (rect.w * 0.04).clamp(1.5, 4.0);
-        draw_rectangle_lines(
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            border_width,
-            Color::new(0.3, 0.35, 0.45, if enabled { 0.6 } else { 0.2 }),
-        );
+        let border_col = if hovered {
+            Color::new(
+                THEME.accent_gold.r,
+                THEME.accent_gold.g,
+                THEME.accent_gold.b,
+                0.85,
+            )
+        } else if enabled {
+            Color::new(0.45, 0.62, 0.85, 0.55)
+        } else {
+            Color::new(0.3, 0.38, 0.52, 0.22)
+        };
+        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, border_width, border_col);
 
         if let Some(tex) = self.get(tex_key) {
             let icon_sz = rect.w.min(rect.h) * 0.72;

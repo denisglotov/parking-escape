@@ -1,3 +1,4 @@
+use super::festive_fx::{render_fairy_lights_line, render_snowfall};
 use super::{draw_ui_button, ButtonStyle, TextureStore, UiMetrics, THEME};
 use crate::game::i18n::LocaleStrings;
 use crate::game::level::{DifficultyTier, FieldSize, LevelRecord, LevelRepository, PackKey};
@@ -163,6 +164,13 @@ pub fn render_level_select(
     // ==========================================
     // 1. Render Level Grid Cards (Underneath top/bottom masks)
     // ==========================================
+    let time = get_time() as f32;
+    render_snowfall(
+        Rect::new(0.0, grid_top, screen_w, (grid_bottom - grid_top).max(1.0)),
+        time,
+        28,
+        0.55,
+    );
     if levels.is_empty() {
         textures.draw_text_centered_fitted(
             &locales.level_select.generating_levels,
@@ -210,7 +218,7 @@ pub fn render_level_select(
             } else if is_completed {
                 THEME.accent_green
             } else {
-                Color::new(0.25, 0.3, 0.4, 0.5)
+                Color::new(0.32, 0.45, 0.65, 0.50)
             };
             let card_border = (2.0 * metrics.scale).max(1.5);
             draw_rectangle_lines(cx, cy, card_w, card_h, card_border, border_col);
@@ -335,7 +343,7 @@ pub fn render_level_select(
         let is_selected = active_pack.difficulty == *diff;
 
         let bg_col = if is_selected {
-            Color::new(0.20, 0.45, 0.85, 1.0)
+            Color::new(0.18, 0.44, 0.78, 1.0)
         } else {
             THEME.surface
         };
@@ -368,7 +376,23 @@ pub fn render_level_select(
         screen_w,
         header_h,
         border_thick,
-        Color::new(0.2, 0.24, 0.32, 0.6),
+        Color::new(
+            THEME.accent_gold.r,
+            THEME.accent_gold.g,
+            THEME.accent_gold.b,
+            0.45,
+        ),
+    );
+    let bulb_count = ((screen_w / metrics.s(54.0)).round() as usize).clamp(6, 22);
+    render_fairy_lights_line(
+        metrics.s(12.0),
+        header_h,
+        screen_w - metrics.s(12.0),
+        header_h,
+        bulb_count,
+        metrics.s(2.4).max(1.8),
+        time,
+        0.8,
     );
 
     let btn_h = metrics.s(48.0);
