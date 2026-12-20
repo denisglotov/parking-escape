@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Patch AndroidManifest.xml and MainActivity.java for Google Play / API 36 compliance.
+"""Patch AndroidManifest.xml and MainActivity.java for Google Play, API 36, and Android TV.
 
-- Expands MainActivity android:configChanges so foldables, split-screen, density, and
-  UI mode changes resize smoothly without destroying the activity.
+- Declares touchscreen, leanback, and gamepad as optional hardware features and registers
+  CATEGORY_LEANBACK_LAUNCHER so the app installs and appears on Android TV / Google TV.
+- Expands MainActivity android:configChanges (including keyboard|navigation) so foldables,
+  split-screen, remote wake/sleep, controller connect/disconnect, density, and UI mode
+  changes resize smoothly without destroying the activity.
 - Includes WindowInsets.Type.displayCutout() alongside systemBars() on API 30+ so
   edge-to-edge layouts never place HUD controls under camera notches or punch-holes.
+- Routes Android TV remote D-pad, gamepad buttons, and joystick/hat axes to Rust while
+  letting system keys (volume, power, home, voice) pass through untouched.
 - Forwards Android Back and API 33+ predictive back (OnBackInvokedCallback) to Rust
-  as KeyEvent.KEYCODE_BACK (macroquad KeyCode::Back).
+  as KeyEvent.KEYCODE_BACK (macroquad KeyCode::Back) without double-firing.
+- Exposes isAndroidTv() on MainActivity for TV overscan and initial focus detection.
 - Recompiles MainActivity.java into build/obj and regenerates classes.dex with min-api 24.
 """
 
@@ -20,9 +26,18 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID_NS)
 
 CONFIG_CHANGES = (
-    "orientation|keyboardHidden|screenSize|screenLayout"
+    "orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout"
     "|smallestScreenSize|uiMode|density"
 )
+
+OPTIONAL_FEATURES = (
+    "android.hardware.touchscreen",
+    "android.software.leanback",
+    "android.hardware.gamepad",
+)
+
+LEANBACK_LAUNCHER_CATEGORY = "android.intent.category.LEANBACK_LAUNCHER"
+MAIN_ACTION = "android.intent.action.MAIN"
 
 
 def android_attr(name: str) -> str:
@@ -42,6 +57,23 @@ def resolve_tool_path(preferred: str, fallback_pattern: str) -> str:
     return matches[-1]
 
 
+def ensure_optional_feature(root: ET.Element, feature_name: str) -> bool:
+    name_key = android_attr("name")
+    req_key = android_attr("required")
+    for elem in root.findall("uses-feature"):
+        if elem.attrib.get(name_key) == feature_name:
+            if elem.attrib.get(req_key) != "false":
+                elem.attrib[req_key] = "false"
+                return True
+            return False
+
+    feature_elem = ET.Element("uses-feature", {name_key: feature_name, req_key: "false"})
+    # Insert right before <application> so manifest ordering remains tidy
+    app_idx = next((i for i, child in enumerate(root) if child.tag == "application"), len(root))
+    root.insert(app_idx, feature_elem)
+    return True
+
+
 def patch_manifest(manifest_path: str) -> str:
     tree = ET.parse(manifest_path)
     root = tree.getroot()
@@ -54,17 +86,38 @@ def patch_manifest(manifest_path: str) -> str:
         sys.exit(f"Missing <application> element in {manifest_path}")
 
     changed = False
+    for feature_name in OPTIONAL_FEATURES:
+        if ensure_optional_feature(root, feature_name):
+            changed = True
+
+    name_key = android_attr("name")
     for activity in app.findall("activity"):
-        if activity.attrib.get(android_attr("name")) != ".MainActivity":
+        if activity.attrib.get(name_key) != ".MainActivity":
             continue
         if activity.attrib.get(android_attr("configChanges")) != CONFIG_CHANGES:
             activity.attrib[android_attr("configChanges")] = CONFIG_CHANGES
             changed = True
 
+        # Ensure LEANBACK_LAUNCHER category is present on the MAIN launcher intent-filter
+        for intent_filter in activity.findall("intent-filter"):
+            has_main = any(
+                action.attrib.get(name_key) == MAIN_ACTION
+                for action in intent_filter.findall("action")
+            )
+            if not has_main:
+                continue
+            has_leanback = any(
+                cat.attrib.get(name_key) == LEANBACK_LAUNCHER_CATEGORY
+                for cat in intent_filter.findall("category")
+            )
+            if not has_leanback:
+                ET.SubElement(intent_filter, "category", {name_key: LEANBACK_LAUNCHER_CATEGORY})
+                changed = True
+
     if changed:
         ET.indent(tree, space="    ")
         tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
-        print(f"==> Patched MainActivity configChanges in {manifest_path}")
+        print(f"==> Patched Android TV & configChanges manifest entries in {manifest_path}")
 
     return package_name
 
@@ -88,8 +141,53 @@ def patch_main_activity(bin_dir: str, package_name: str) -> str:
         source = source.replace(old_insets, new_insets)
         changed = True
 
-    # 2. Forward Android Back and API 33+ predictive back to Rust (KeyCode::Back)
-    marker = "/* PARKINGESCAPE_BACK_PATCH */"
+    # 2. Do not swallow system/TV remote keys in QuadSurface.onKey; MainActivity.dispatchKeyEvent
+    #    handles game keys explicitly and lets Volume/Power/Home/Back pass through to Android.
+    on_key_marker = "/* PARKINGESCAPE_ONKEY_PATCH */"
+    if on_key_marker not in source:
+        old_on_key = (
+            "    @SuppressWarnings(\"deprecation\")\n"
+            "    @Override\n"
+            "    public boolean onKey(View v, int keyCode, KeyEvent event) {\n"
+            "        if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode != 0) {\n"
+            "            QuadNative.surfaceOnKeyDown(keyCode);\n"
+            "        }\n"
+            "\n"
+            "        if (event.getAction() == KeyEvent.ACTION_UP && keyCode != 0) {\n"
+            "            QuadNative.surfaceOnKeyUp(keyCode);\n"
+            "        }\n"
+            "\n"
+            "        if (event.getAction() == KeyEvent.ACTION_UP || event.getAction() == KeyEvent.ACTION_MULTIPLE) {\n"
+            "            int character = event.getUnicodeChar();\n"
+            "            if (character == 0) {\n"
+            "                String characters = event.getCharacters();\n"
+            "                if (characters != null && !characters.isEmpty()) {\n"
+            "                    character = characters.charAt(0);\n"
+            "                }\n"
+            "            }\n"
+            "\n"
+            "            if (character != 0) {\n"
+            "                QuadNative.surfaceOnCharacter(character);\n"
+            "            }\n"
+            "        }\n"
+            "\n"
+            "        return true;\n"
+            "    }"
+        )
+        new_on_key = (
+            f"    {on_key_marker}\n"
+            "    @Override\n"
+            "    public boolean onKey(View v, int keyCode, KeyEvent event) {\n"
+            "        return false;\n"
+            "    }"
+        )
+        if old_on_key not in source:
+            sys.exit("Unexpected MainActivity.java template (missing QuadSurface.onKey)")
+        source = source.replace(old_on_key, new_on_key, 1)
+        changed = True
+
+    # 3. Forward Android Back / API 33+ predictive back, TV remote & gamepad controls, and TV detection
+    marker = "/* PARKINGESCAPE_TV_AND_BACK_PATCH */"
     if marker not in source:
         old_on_create = "QuadNative.activityOnCreate(this);"
         new_on_create = (
@@ -102,6 +200,26 @@ def patch_main_activity(bin_dir: str, package_name: str) -> str:
         if old_on_create not in source:
             sys.exit(f"Unexpected MainActivity.java template (missing {old_on_create})")
         source = source.replace(old_on_create, new_on_create, 1)
+
+        old_on_resume = "QuadNative.activityOnResume();"
+        new_on_resume = (
+            "QuadNative.activityOnResume();\n"
+            "        if (view != null) {\n"
+            "            view.requestFocus();\n"
+            "        }"
+        )
+        if old_on_resume not in source:
+            sys.exit(f"Unexpected MainActivity.java template (missing {old_on_resume})")
+        source = source.replace(old_on_resume, new_on_resume, 1)
+
+        old_on_pause = "QuadNative.activityOnPause();"
+        new_on_pause = (
+            "releaseJoyKeys();\n"
+            "        QuadNative.activityOnPause();"
+        )
+        if old_on_pause not in source:
+            sys.exit(f"Unexpected MainActivity.java template (missing {old_on_pause})")
+        source = source.replace(old_on_pause, new_on_pause, 1)
 
         old_destroy = "QuadNative.activityOnDestroy();"
         new_destroy = (
@@ -127,6 +245,10 @@ def patch_main_activity(bin_dir: str, package_name: str) -> str:
         )
         new_back = (
             "    private Object backCallbackHandle;\n"
+            "    private boolean joyLeft;\n"
+            "    private boolean joyRight;\n"
+            "    private boolean joyUp;\n"
+            "    private boolean joyDown;\n"
             "\n"
             "    private static final class Api33Back {\n"
             "        static Object register(final Activity activity) {\n"
@@ -149,6 +271,151 @@ def patch_main_activity(bin_dir: str, package_name: str) -> str:
             "        }\n"
             "    }\n"
             "\n"
+            "    public boolean isAndroidTv() {\n"
+            "        int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;\n"
+            "        if (uiMode == Configuration.UI_MODE_TYPE_TELEVISION) {\n"
+            "            return true;\n"
+            "        }\n"
+            "        android.content.pm.PackageManager pm = getPackageManager();\n"
+            "        return pm != null && pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);\n"
+            "    }\n"
+            "\n"
+            "    private static int mapGameKeyCode(int keyCode) {\n"
+            "        switch (keyCode) {\n"
+            "            case KeyEvent.KEYCODE_DPAD_UP:\n"
+            "            case KeyEvent.KEYCODE_DPAD_DOWN:\n"
+            "            case KeyEvent.KEYCODE_DPAD_LEFT:\n"
+            "            case KeyEvent.KEYCODE_DPAD_RIGHT:\n"
+            "            case KeyEvent.KEYCODE_DPAD_CENTER:\n"
+            "            case KeyEvent.KEYCODE_ENTER:\n"
+            "            case KeyEvent.KEYCODE_NUMPAD_ENTER:\n"
+            "            case KeyEvent.KEYCODE_SPACE:\n"
+            "            case KeyEvent.KEYCODE_ESCAPE:\n"
+            "            case KeyEvent.KEYCODE_TAB:\n"
+            "            case KeyEvent.KEYCODE_MENU:\n"
+            "            case KeyEvent.KEYCODE_DEL:\n"
+            "            case KeyEvent.KEYCODE_PAGE_UP:\n"
+            "            case KeyEvent.KEYCODE_PAGE_DOWN:\n"
+            "            case KeyEvent.KEYCODE_W:\n"
+            "            case KeyEvent.KEYCODE_A:\n"
+            "            case KeyEvent.KEYCODE_S:\n"
+            "            case KeyEvent.KEYCODE_D:\n"
+            "            case KeyEvent.KEYCODE_Q:\n"
+            "            case KeyEvent.KEYCODE_E:\n"
+            "            case KeyEvent.KEYCODE_R:\n"
+            "            case KeyEvent.KEYCODE_U:\n"
+            "            case KeyEvent.KEYCODE_Z:\n"
+            "            case KeyEvent.KEYCODE_M:\n"
+            "                return keyCode;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_A:\n"
+            "                return KeyEvent.KEYCODE_DPAD_CENTER;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_B:\n"
+            "                return KeyEvent.KEYCODE_ESCAPE;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_X:\n"
+            "            case KeyEvent.KEYCODE_MEDIA_REWIND:\n"
+            "                return KeyEvent.KEYCODE_Z;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_Y:\n"
+            "                return KeyEvent.KEYCODE_R;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_L1:\n"
+            "            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:\n"
+            "                return KeyEvent.KEYCODE_PAGE_UP;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_R1:\n"
+            "            case KeyEvent.KEYCODE_MEDIA_NEXT:\n"
+            "                return KeyEvent.KEYCODE_PAGE_DOWN;\n"
+            "            case KeyEvent.KEYCODE_BUTTON_START:\n"
+            "            case KeyEvent.KEYCODE_BUTTON_SELECT:\n"
+            "                return KeyEvent.KEYCODE_MENU;\n"
+            "            default:\n"
+            "                return 0;\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    @Override\n"
+            "    public boolean dispatchKeyEvent(KeyEvent event) {\n"
+            "        int mapped = mapGameKeyCode(event.getKeyCode());\n"
+            "        if (mapped != 0) {\n"
+            "            int action = event.getAction();\n"
+            "            if (action == KeyEvent.ACTION_DOWN) {\n"
+            "                if (event.getRepeatCount() == 0) {\n"
+            "                    QuadNative.surfaceOnKeyDown(mapped);\n"
+            "                }\n"
+            "                return true;\n"
+            "            } else if (action == KeyEvent.ACTION_UP) {\n"
+            "                QuadNative.surfaceOnKeyUp(mapped);\n"
+            "                return true;\n"
+            "            }\n"
+            "        }\n"
+            "        return super.dispatchKeyEvent(event);\n"
+            "    }\n"
+            "\n"
+            "    private static void syncJoyKey(boolean wasDown, boolean isDown, int keyCode) {\n"
+            "        if (isDown && !wasDown) {\n"
+            "            QuadNative.surfaceOnKeyDown(keyCode);\n"
+            "        } else if (!isDown && wasDown) {\n"
+            "            QuadNative.surfaceOnKeyUp(keyCode);\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    private void releaseJoyKeys() {\n"
+            "        syncJoyKey(joyLeft, false, KeyEvent.KEYCODE_DPAD_LEFT);\n"
+            "        syncJoyKey(joyRight, false, KeyEvent.KEYCODE_DPAD_RIGHT);\n"
+            "        syncJoyKey(joyUp, false, KeyEvent.KEYCODE_DPAD_UP);\n"
+            "        syncJoyKey(joyDown, false, KeyEvent.KEYCODE_DPAD_DOWN);\n"
+            "        joyLeft = false;\n"
+            "        joyRight = false;\n"
+            "        joyUp = false;\n"
+            "        joyDown = false;\n"
+            "    }\n"
+            "\n"
+            "    @Override\n"
+            "    public boolean onGenericMotionEvent(MotionEvent event) {\n"
+            "        int source = event.getSource();\n"
+            "        boolean isJoystick =\n"
+            "                (source & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK\n"
+            "                || (source & android.view.InputDevice.SOURCE_DPAD) == android.view.InputDevice.SOURCE_DPAD;\n"
+            "        if (isJoystick && event.getAction() == MotionEvent.ACTION_MOVE) {\n"
+            "            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);\n"
+            "            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);\n"
+            "            float axisX = Math.abs(hatX) > 0.5f ? hatX : event.getAxisValue(MotionEvent.AXIS_X);\n"
+            "            float axisY = Math.abs(hatY) > 0.5f ? hatY : event.getAxisValue(MotionEvent.AXIS_Y);\n"
+            "\n"
+            "            boolean nextLeft = false;\n"
+            "            boolean nextRight = false;\n"
+            "            boolean nextUp = false;\n"
+            "            boolean nextDown = false;\n"
+            "            float absX = Math.abs(axisX);\n"
+            "            float absY = Math.abs(axisY);\n"
+            "            if (absX > 0.5f || absY > 0.5f) {\n"
+            "                if (absX >= absY) {\n"
+            "                    nextLeft = axisX < -0.5f;\n"
+            "                    nextRight = axisX > 0.5f;\n"
+            "                } else {\n"
+            "                    nextUp = axisY < -0.5f;\n"
+            "                    nextDown = axisY > 0.5f;\n"
+            "                }\n"
+            "            }\n"
+            "\n"
+            "            syncJoyKey(joyLeft, nextLeft, KeyEvent.KEYCODE_DPAD_LEFT);\n"
+            "            syncJoyKey(joyRight, nextRight, KeyEvent.KEYCODE_DPAD_RIGHT);\n"
+            "            syncJoyKey(joyUp, nextUp, KeyEvent.KEYCODE_DPAD_UP);\n"
+            "            syncJoyKey(joyDown, nextDown, KeyEvent.KEYCODE_DPAD_DOWN);\n"
+            "            joyLeft = nextLeft;\n"
+            "            joyRight = nextRight;\n"
+            "            joyUp = nextUp;\n"
+            "            joyDown = nextDown;\n"
+            "            return true;\n"
+            "        }\n"
+            "        return super.onGenericMotionEvent(event);\n"
+            "    }\n"
+            "\n"
+            "    @Override\n"
+            "    public void onWindowFocusChanged(boolean hasFocus) {\n"
+            "        super.onWindowFocusChanged(hasFocus);\n"
+            "        if (hasFocus && view != null) {\n"
+            "            view.requestFocus();\n"
+            "        }\n"
+            "    }\n"
+            "\n"
             "    private static void dispatchBackKey() {\n"
             "        QuadNative.surfaceOnKeyDown(KeyEvent.KEYCODE_BACK);\n"
             "        QuadNative.surfaceOnKeyUp(KeyEvent.KEYCODE_BACK);\n"
@@ -167,7 +434,7 @@ def patch_main_activity(bin_dir: str, package_name: str) -> str:
     if changed:
         with open(main_path, "w", encoding="utf-8") as f:
             f.write(source)
-        print(f"==> Patched cutout insets and predictive back into {main_path}")
+        print(f"==> Patched cutout insets, Android TV input, and predictive back into {main_path}")
 
     return main_path
 

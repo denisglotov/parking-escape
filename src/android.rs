@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 static FILES_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+static IS_TV: OnceLock<bool> = OnceLock::new();
 
 pub(crate) unsafe fn clear_exception(env: *mut ndk_sys::JNIEnv) -> bool {
     if let Some(check) = (**env).ExceptionCheck {
@@ -100,6 +101,38 @@ pub fn files_dir() -> Option<PathBuf> {
             path.map(PathBuf::from)
         })
         .clone()
+}
+
+pub fn is_tv() -> bool {
+    *IS_TV.get_or_init(|| unsafe {
+        let env = attach_jni_env();
+        if env.is_null() || ACTIVITY.is_null() {
+            return false;
+        }
+        let (Some(get_class), Some(get_mid), Some(call_bool)) = (
+            (**env).GetObjectClass,
+            (**env).GetMethodID,
+            (**env).CallBooleanMethod,
+        ) else {
+            return false;
+        };
+        let cls = get_class(env, ACTIVITY);
+        if cls.is_null() {
+            clear_exception(env);
+            return false;
+        }
+        let mid = get_mid(env, cls, c"isAndroidTv".as_ptr(), c"()Z".as_ptr());
+        delete_local_ref(env, cls);
+        if mid.is_null() {
+            clear_exception(env);
+            return false;
+        }
+        let res = call_bool(env, ACTIVITY, mid);
+        if clear_exception(env) {
+            return false;
+        }
+        res != 0
+    })
 }
 
 pub fn finish_activity() {

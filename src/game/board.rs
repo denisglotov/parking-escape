@@ -92,6 +92,13 @@ impl DragState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StepSession {
+    vehicle_index: usize,
+    origin: (i32, i32),
+    snapshot_pushed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Board {
     pub width: i32,
@@ -108,6 +115,8 @@ pub struct Board {
     pub active_drag: Option<DragState>,
     #[serde(skip)]
     pub active_coast: Option<InertiaCoastState>,
+    #[serde(skip)]
+    step_session: Option<StepSession>,
     #[serde(skip)]
     pub is_won: bool,
     #[serde(skip)]
@@ -140,6 +149,7 @@ impl Board {
             history: Vec::new(),
             active_drag: None,
             active_coast: None,
+            step_session: None,
             is_won: false,
             theme: Theme::default(),
             exit_animation_progress: 0.0,
@@ -336,6 +346,9 @@ impl Board {
             return false;
         }
 
+        // Cancel any active discrete D-pad step session on touch interaction
+        self.step_session = None;
+
         // If any vehicle is coasting with inertia, finalize it immediately
         if let Some(coast) = self.active_coast.take() {
             self.finalize_vehicle_offset(coast.vehicle_index);
@@ -493,6 +506,180 @@ impl Board {
         }
     }
 
+    /// Begins a discrete D-pad/keyboard grab session for `vehicle_idx` so consecutive steps
+    /// in the same grab coalesce into a single puzzle move (matching touch-drag parity).
+    pub fn begin_step_session(&mut self, vehicle_idx: usize) {
+        if self.is_won || vehicle_idx >= self.vehicles.len() {
+            return;
+        }
+        if let Some(coast) = self.active_coast.take() {
+            self.finalize_vehicle_offset(coast.vehicle_index);
+        }
+        if let Some(drag) = self.active_drag.take() {
+            self.finalize_vehicle_offset(drag.vehicle_index);
+        }
+        let v = &self.vehicles[vehicle_idx];
+        self.step_session = Some(StepSession {
+            vehicle_index: vehicle_idx,
+            origin: (v.x, v.y),
+            snapshot_pushed: false,
+        });
+    }
+
+    /// Ends the active discrete D-pad/keyboard grab session.
+    pub fn end_step_session(&mut self) {
+        self.step_session = None;
+    }
+
+    /// Moves `vehicle_idx` by one grid cell along its orientation (`dir < 0` or `dir > 0`),
+    /// or triggers bump feedback when blocked. Coalesces consecutive steps within the same
+    /// active step session into one move and restores move count if returned to its origin.
+    pub fn step_vehicle(&mut self, vehicle_idx: usize, dir: i32) -> Option<SoundTrigger> {
+        if self.is_won || dir == 0 || vehicle_idx >= self.vehicles.len() {
+            return None;
+        }
+        let step = dir.signum();
+
+        if let Some(coast) = self.active_coast.take() {
+            self.finalize_vehicle_offset(coast.vehicle_index);
+        }
+
+        let (min_bound, max_bound) = self.compute_movement_bounds(vehicle_idx);
+        let can_move = (step < 0 && min_bound < 0) || (step > 0 && max_bound > 0);
+        if !can_move {
+            return self.trigger_bump(vehicle_idx, step as f32, step as f32 * 6.5);
+        }
+
+        let in_session = self
+            .step_session
+            .is_some_and(|s| s.vehicle_index == vehicle_idx);
+
+        if in_session {
+            if !self.step_session.unwrap().snapshot_pushed {
+                let positions = self.vehicles.iter().map(|veh| (veh.x, veh.y)).collect();
+                self.history.push(BoardSnapshot {
+                    positions,
+                    move_count: self.move_count,
+                });
+                self.move_count += 1;
+                if let Some(session) = &mut self.step_session {
+                    session.snapshot_pushed = true;
+                }
+            }
+        } else {
+            let positions = self.vehicles.iter().map(|veh| (veh.x, veh.y)).collect();
+            self.history.push(BoardSnapshot {
+                positions,
+                move_count: self.move_count,
+            });
+            self.move_count += 1;
+        }
+
+        let v = &mut self.vehicles[vehicle_idx];
+        match v.orientation {
+            Orientation::Horizontal => v.x += step,
+            Orientation::Vertical => v.y += step,
+        }
+        // Offset visually from the previous cell so `update(dt)` glides smoothly into the new cell
+        v.drag_offset = (v.drag_offset - step as f32).clamp(-2.0, 2.0);
+        let (is_player, orientation, vx, vy, vlen) =
+            (v.is_player, v.orientation, v.x, v.y, v.length);
+
+        if let Some(session) = &mut self.step_session {
+            if session.vehicle_index == vehicle_idx
+                && session.snapshot_pushed
+                && (vx, vy) == session.origin
+            {
+                if let Some(snapshot) = self.history.pop() {
+                    self.move_count = snapshot.move_count;
+                }
+                session.snapshot_pushed = false;
+            }
+        }
+
+        if is_player
+            && self
+                .exit
+                .is_reached(orientation, vx, vy, vlen, self.width, self.height)
+        {
+            self.is_won = true;
+            self.step_session = None;
+            return Some(SoundTrigger::Win);
+        }
+
+        Some(SoundTrigger::Slide)
+    }
+
+    /// Finds the most natural neighboring vehicle in direction `(dx, dy)` for D-pad navigation.
+    pub fn find_neighbor_vehicle(&self, current_idx: usize, dx: i32, dy: i32) -> Option<usize> {
+        if current_idx >= self.vehicles.len() || (dx == 0 && dy == 0) {
+            return None;
+        }
+
+        let bounds = |v: &Vehicle| -> (f32, f32, f32, f32) {
+            let x0 = v.x as f32;
+            let y0 = v.y as f32;
+            let (w, h) = match v.orientation {
+                Orientation::Horizontal => (v.length as f32, 1.0),
+                Orientation::Vertical => (1.0, v.length as f32),
+            };
+            (x0, y0, x0 + w, y0 + h)
+        };
+
+        let (vx0, vy0, vx1, vy1) = bounds(&self.vehicles[current_idx]);
+        let vcx = (vx0 + vx1) * 0.5;
+        let vcy = (vy0 + vy1) * 0.5;
+
+        let mut best: Option<(usize, f32)> = None;
+        for (idx, veh) in self.vehicles.iter().enumerate() {
+            if idx == current_idx {
+                continue;
+            }
+            let (ux0, uy0, ux1, uy1) = bounds(veh);
+            let ucx = (ux0 + ux1) * 0.5;
+            let ucy = (uy0 + uy1) * 0.5;
+
+            let (primary_center, primary_gap, perp_overlap, perp_gap, perp_center) = if dx != 0 {
+                let pc = (ucx - vcx) * dx as f32;
+                let pg = if dx > 0 {
+                    (ux0 - vx1).max(0.0)
+                } else {
+                    (vx0 - ux1).max(0.0)
+                };
+                let overlap = (uy1.min(vy1) - uy0.max(vy0)).max(0.0);
+                let perp_g = (uy0 - vy1).max(vy0 - uy1).max(0.0);
+                (pc, pg, overlap, perp_g, (ucy - vcy).abs())
+            } else {
+                let pc = (ucy - vcy) * dy as f32;
+                let pg = if dy > 0 {
+                    (uy0 - vy1).max(0.0)
+                } else {
+                    (vy0 - uy1).max(0.0)
+                };
+                let overlap = (ux1.min(vx1) - ux0.max(vx0)).max(0.0);
+                let perp_g = (ux0 - vx1).max(vx0 - ux1).max(0.0);
+                (pc, pg, overlap, perp_g, (ucx - vcx).abs())
+            };
+
+            if primary_center <= 0.05 {
+                continue;
+            }
+
+            // Strongly prefer candidates that genuinely share a row/column with the current vehicle
+            let perp_penalty = if perp_overlap > 0.0 {
+                0.0
+            } else {
+                2.5 + perp_gap * 2.5
+            };
+            let score = primary_gap + primary_center * 0.45 + perp_penalty + perp_center * 0.35;
+            if best.is_none_or(|(_, best_score)| score < best_score) {
+                best = Some((idx, score));
+            }
+        }
+
+        best.map(|(idx, _)| idx)
+    }
+
     /// Undoes the last vehicle move. Returns true if successful.
     pub fn undo(&mut self) -> bool {
         if self.is_won {
@@ -501,6 +688,7 @@ impl Board {
 
         self.active_coast = None;
         self.active_drag = None;
+        self.step_session = None;
 
         if let Some(snapshot) = self.history.pop() {
             for (veh, (saved_x, saved_y)) in self.vehicles.iter_mut().zip(&snapshot.positions) {
@@ -534,6 +722,7 @@ impl Board {
         self.move_count = 0;
         self.active_drag = None;
         self.active_coast = None;
+        self.step_session = None;
         self.is_won = false;
         self.exit_animation_progress = 0.0;
     }
@@ -562,7 +751,7 @@ impl Board {
             }
         }
 
-        // 3. Advance Inertia Coasting physics
+        // 3. Advance Inertia Coasting physics (or ease discrete D-pad step animations)
         if let Some(coast) = &mut self.active_coast {
             let v_idx = coast.vehicle_index;
             let mass = self.vehicles[v_idx].mass();
@@ -615,6 +804,16 @@ impl Board {
                 } else {
                     let move_snd = self.finalize_vehicle_offset(v_idx);
                     sound_trigger = move_snd.or(Some(SoundTrigger::Slide));
+                }
+            }
+        } else if self.active_drag.is_none() {
+            let decay = (-26.0 * dt).exp();
+            for v in &mut self.vehicles {
+                if v.drag_offset.abs() > 0.0 {
+                    v.drag_offset *= decay;
+                    if v.drag_offset.abs() < 0.01 {
+                        v.drag_offset = 0.0;
+                    }
                 }
             }
         }
@@ -1167,5 +1366,115 @@ mod tests {
             rail_vel,
             city_vel
         );
+    }
+
+    #[test]
+    fn test_step_vehicle_coalescing_bump_and_win() {
+        let vehicles = vec![
+            Vehicle::new(
+                VehicleKind::PlayerRed,
+                1,
+                2,
+                2,
+                Orientation::Horizontal,
+                true,
+            ),
+            Vehicle::new(
+                VehicleKind::CarSedanBlue,
+                3,
+                1,
+                2,
+                Orientation::Vertical,
+                false,
+            ),
+        ];
+        let exit = ExitPosition {
+            side: ExitSide::Right,
+            row: 2,
+            col: 0,
+        };
+        let mut board = Board::new(6, 6, exit, vehicles, vec![]);
+
+        // Player is blocked on the right -> stepping right triggers bump
+        let bump = board.step_vehicle(0, 1);
+        assert_eq!(bump, Some(SoundTrigger::Alarm));
+        assert_eq!(board.move_count, 0);
+        assert!(board.vehicles[0].bump_state.is_some());
+
+        // Grab blocker vehicle 1 and step down twice -> counts as 1 coalesced move
+        board.begin_step_session(1);
+        assert_eq!(board.step_vehicle(1, 1), Some(SoundTrigger::Slide));
+        assert_eq!(board.vehicles[1].y, 2);
+        assert_eq!(board.move_count, 1);
+
+        assert_eq!(board.step_vehicle(1, 1), Some(SoundTrigger::Slide));
+        assert_eq!(board.vehicles[1].y, 3);
+        assert_eq!(board.move_count, 1);
+        assert_eq!(board.history.len(), 1);
+
+        // Smooth glide offset eases back to 0.0 on update
+        assert!(board.vehicles[1].drag_offset < 0.0);
+        let _ = board.update(0.25);
+        assert_eq!(board.vehicles[1].drag_offset, 0.0);
+
+        // Returning to origin before releasing undoes the pending move
+        assert_eq!(board.step_vehicle(1, -1), Some(SoundTrigger::Slide));
+        assert_eq!(board.step_vehicle(1, -1), Some(SoundTrigger::Slide));
+        assert_eq!(board.vehicles[1].y, 1);
+        assert_eq!(board.move_count, 0);
+        assert!(board.history.is_empty());
+
+        // Move blocker out of the way and end grab session
+        assert_eq!(board.step_vehicle(1, 1), Some(SoundTrigger::Slide));
+        assert_eq!(board.step_vehicle(1, 1), Some(SoundTrigger::Slide));
+        board.end_step_session();
+        assert_eq!(board.move_count, 1);
+
+        // Slide player car all the way to the right exit in one grab session -> 2 moves total + win
+        board.begin_step_session(0);
+        assert_eq!(board.step_vehicle(0, 1), Some(SoundTrigger::Slide));
+        assert_eq!(board.step_vehicle(0, 1), Some(SoundTrigger::Slide));
+        assert_eq!(board.step_vehicle(0, 1), Some(SoundTrigger::Win));
+        assert!(board.is_won);
+        assert_eq!(board.move_count, 2);
+    }
+
+    #[test]
+    fn test_dpad_spatial_navigation_reaches_all_vehicles_in_all_embedded_levels() {
+        use crate::game::level::{DifficultyTier, FieldSize, LevelRepository, PackKey};
+        use std::collections::{HashSet, VecDeque};
+
+        let repo = LevelRepository::load_embedded().expect("Embedded levels should load");
+        for size in FieldSize::ALL {
+            for diff in DifficultyTier::ALL {
+                let pack = PackKey::new(size, diff);
+                for level in repo.get_pack(pack) {
+                    let board = level.to_board();
+                    let start = board.vehicles.iter().position(|v| v.is_player).unwrap_or(0);
+                    let mut visited = HashSet::new();
+                    let mut queue = VecDeque::new();
+                    visited.insert(start);
+                    queue.push_back(start);
+
+                    while let Some(curr) = queue.pop_front() {
+                        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                            if let Some(next) = board.find_neighbor_vehicle(curr, dx, dy) {
+                                if visited.insert(next) {
+                                    queue.push_back(next);
+                                }
+                            }
+                        }
+                    }
+
+                    assert_eq!(
+                        visited.len(),
+                        board.vehicles.len(),
+                        "All vehicles must be reachable via 4-way D-pad on {:?} level {}",
+                        pack,
+                        level.id
+                    );
+                }
+            }
+        }
     }
 }

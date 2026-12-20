@@ -29,6 +29,9 @@ build_targets = ["aarch64-linux-android"]
 [package.metadata.android.application_attributes]
 "android:localeConfig" = "@xml/locales_config"
 "android:extractNativeLibs" = "false"
+"android:banner" = "@drawable/tv_banner"
+"android:isGame" = "true"
+"android:appCategory" = "game"
 
 [package.metadata.android.activity_attributes]
 "android:exported" = "true"

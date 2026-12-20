@@ -1,8 +1,10 @@
 use super::background::render_nature_background;
 use super::festive_fx::{render_fairy_lights_line, render_snowfall};
+use super::nav::BoardFocus;
 use super::water_fx::{compute_vessel_buoyancy, WaterRippleManager};
 use super::{BoardLayout, TextureStore, THEME};
 use crate::game::board::{Board, ExitSide};
+use crate::game::vehicle::Orientation;
 use crate::game::Theme;
 use macroquad::prelude::*;
 
@@ -11,6 +13,7 @@ pub fn render_board(
     layout: &BoardLayout,
     textures: &TextureStore,
     water_ripples: &WaterRippleManager,
+    board_focus: Option<BoardFocus>,
 ) {
     let ox = layout.origin_x;
     let oy = layout.origin_y;
@@ -286,7 +289,7 @@ pub fn render_board(
     render_obstacles(board, layout, textures, water_ripples);
 
     // 7. Draw Vessels / Vehicles
-    render_vehicles(board, layout, textures);
+    render_vehicles(board, layout, textures, board_focus);
 
     // 8. Gentle ambient winter snowfall across the playfield (subtle so gameplay stays crisp)
     let snow_area = Rect::new(
@@ -525,16 +528,25 @@ fn render_exit_gate(board: &Board, layout: &BoardLayout, textures: &TextureStore
     }
 }
 
-fn render_vehicles(board: &Board, layout: &BoardLayout, textures: &TextureStore) {
+fn render_vehicles(
+    board: &Board,
+    layout: &BoardLayout,
+    textures: &TextureStore,
+    board_focus: Option<BoardFocus>,
+) {
     let ox = layout.origin_x;
     let oy = layout.origin_y;
     let cs = layout.cell_size;
+    let mut focused_overlay: Option<(usize, Rect, bool)> = None;
 
     for (idx, veh) in board.vehicles.iter().enumerate() {
         let is_being_dragged = board
             .active_drag
             .as_ref()
             .is_some_and(|d| d.vehicle_index == idx);
+        let is_focused = !board.is_won && board_focus.is_some_and(|f| f.vehicle_idx == idx);
+        let is_grabbed = is_focused && board_focus.is_some_and(|f| f.grabbed);
+        let is_active = is_being_dragged || is_grabbed;
 
         let (mut px, mut py, mut pw, mut ph) = veh.pixel_bounds(ox, oy, cs);
 
@@ -565,13 +577,13 @@ fn render_vehicles(board: &Board, layout: &BoardLayout, textures: &TextureStore)
             }
         }
 
-        if is_being_dragged {
+        if is_active {
             py -= 2.0;
         }
 
         // Apply marine buoyancy idle heave and roll, plus any impact drift rocking
         let (heave_x, heave_y, roll) = if board.theme == Theme::Marine {
-            let (hx, hy, base_roll) = compute_vessel_buoyancy(idx, px, py, cs, is_being_dragged);
+            let (hx, hy, base_roll) = compute_vessel_buoyancy(idx, px, py, cs, is_active);
             let drift_roll = veh.drift_state.as_ref().map_or(0.0, |d| d.roll());
             (hx, hy, base_roll + drift_roll)
         } else {
@@ -665,10 +677,10 @@ fn render_vehicles(board: &Board, layout: &BoardLayout, textures: &TextureStore)
         // 5. Locomotive Moving / Dragging Piston Steam Chuffs (Slow, leisurely atmospheric billows)
         if board.theme == Theme::Railroad
             && (veh.kind == crate::game::vehicle::VehicleKind::PlayerRed)
-            && (is_being_dragged || veh.drag_offset.abs() > 0.01 || (veh.is_player && board.is_won))
+            && (is_active || veh.drag_offset.abs() > 0.01 || (veh.is_player && board.is_won))
         {
             let time = get_time() as f32;
-            let chuff_speed = if is_being_dragged { 0.85 } else { 0.55 };
+            let chuff_speed = if is_active { 0.85 } else { 0.55 };
             let (stack_x, stack_y) = match veh.orientation {
                 crate::game::vehicle::Orientation::Horizontal => (px + pw * 0.88, py + ph * 0.5),
                 crate::game::vehicle::Orientation::Vertical => (px + pw * 0.5, py + ph * 0.88),
@@ -706,6 +718,137 @@ fn render_vehicles(board: &Board, layout: &BoardLayout, textures: &TextureStore)
         // 6. Draw Over-Vehicle Effects (Rooftop Strobes, Navigation Lights, Contact Sparks)
         if let Some(bump) = &veh.bump_state {
             render_vehicle_effects(board.theme, veh, bump, Rect::new(px, py, pw, ph), cs);
+        }
+
+        if is_focused {
+            focused_overlay = Some((idx, Rect::new(px, py, pw, ph), is_grabbed));
+        }
+    }
+
+    // Draw TV/D-pad vehicle focus indicator on top of all vehicles so it is never obscured
+    if let Some((idx, bounds, grabbed)) = focused_overlay {
+        render_vehicle_focus_overlay(board, idx, bounds, cs, grabbed);
+    }
+}
+
+/// Renders a high-contrast TV/D-pad selection frame and directional slide chevrons on a vehicle.
+fn render_vehicle_focus_overlay(
+    board: &Board,
+    vehicle_idx: usize,
+    bounds: Rect,
+    cs: f32,
+    grabbed: bool,
+) {
+    let time = get_time() as f32;
+    let pulse = 0.78 + 0.22 * (time * 5.2).sin();
+    let pad = (cs * 0.05).clamp(2.5, 6.0);
+    let thick = (cs * 0.055).clamp(2.5, 5.5);
+
+    let (outer_col, inner_col) = if grabbed {
+        (
+            Color::new(0.20, 0.96, 0.62, 0.42 * pulse),
+            Color::new(0.32, 1.00, 0.70, 0.98),
+        )
+    } else {
+        (
+            Color::new(1.00, 0.82, 0.26, 0.42 * pulse),
+            Color::new(1.00, 0.90, 0.42, 0.98),
+        )
+    };
+
+    // Dark contrast rim behind the focus outline so it reads clearly on bright snow, water, or cars
+    draw_rectangle_lines(
+        bounds.x - 1.5,
+        bounds.y - 1.5,
+        bounds.w + 3.0,
+        bounds.h + 3.0,
+        thick + 2.5,
+        Color::new(0.02, 0.05, 0.12, 0.65),
+    );
+    draw_rectangle_lines(
+        bounds.x - pad,
+        bounds.y - pad,
+        bounds.w + pad * 2.0,
+        bounds.h + pad * 2.0,
+        thick,
+        outer_col,
+    );
+    draw_rectangle_lines(
+        bounds.x - 1.0,
+        bounds.y - 1.0,
+        bounds.w + 2.0,
+        bounds.h + 2.0,
+        thick * 0.85,
+        inner_col,
+    );
+
+    if !grabbed {
+        // Crisp corner ticks in browse mode
+        let tick = (cs * 0.22).clamp(8.0, 18.0);
+        let tick_w = (thick * 0.85).max(2.0);
+        let tick_col = Color::new(1.0, 0.97, 0.82, 0.96);
+        let x0 = bounds.x - 1.0;
+        let y0 = bounds.y - 1.0;
+        let x1 = bounds.x + bounds.w + 1.0;
+        let y1 = bounds.y + bounds.h + 1.0;
+
+        draw_line(x0, y0, x0 + tick, y0, tick_w, tick_col);
+        draw_line(x0, y0, x0, y0 + tick, tick_w, tick_col);
+        draw_line(x1, y0, x1 - tick, y0, tick_w, tick_col);
+        draw_line(x1, y0, x1, y0 + tick, tick_w, tick_col);
+        draw_line(x0, y1, x0 + tick, y1, tick_w, tick_col);
+        draw_line(x0, y1, x0, y1 - tick, tick_w, tick_col);
+        draw_line(x1, y1, x1 - tick, y1, tick_w, tick_col);
+        draw_line(x1, y1, x1, y1 - tick, tick_w, tick_col);
+        return;
+    }
+
+    // Grabbed mode: draw directional slide chevrons indicating open vs blocked directions
+    let (min_b, max_b) = board.compute_movement_bounds(vehicle_idx);
+    let can_neg = min_b < 0;
+    let can_pos = max_b > 0;
+    let nudge = (time * 6.5).sin() * cs * 0.035;
+    let arrow_half = (cs * 0.16).clamp(6.0, 14.0);
+    let badge_r = (arrow_half * 1.35).max(8.0);
+    let inset = (cs * 0.28).clamp(12.0, 26.0);
+
+    let draw_dir_badge = |cx: f32, cy: f32, dx: f32, dy: f32, open: bool| {
+        let bg = if open {
+            Color::new(0.04, 0.20, 0.14, 0.85)
+        } else {
+            Color::new(0.06, 0.10, 0.18, 0.50)
+        };
+        let fg = if open {
+            Color::new(0.75, 1.0, 0.86, 0.98)
+        } else {
+            Color::new(0.65, 0.72, 0.82, 0.35)
+        };
+        draw_circle(cx, cy, badge_r, bg);
+        if open {
+            draw_circle_lines(cx, cy, badge_r, 1.8, Color::new(0.32, 1.0, 0.70, 0.92));
+        }
+
+        // Oriented triangle pointing along (dx, dy)
+        let tip = vec2(cx + dx * arrow_half * 0.75, cy + dy * arrow_half * 0.75);
+        let base_c = vec2(cx - dx * arrow_half * 0.55, cy - dy * arrow_half * 0.55);
+        let perp = vec2(-dy, dx) * (arrow_half * 0.68);
+        draw_triangle(tip, base_c + perp, base_c - perp, fg);
+    };
+
+    match board.vehicles[vehicle_idx].orientation {
+        Orientation::Horizontal => {
+            let cy = bounds.y + bounds.h * 0.5;
+            let left_x = bounds.x + inset - if can_neg { nudge.abs() } else { 0.0 };
+            let right_x = bounds.x + bounds.w - inset + if can_pos { nudge.abs() } else { 0.0 };
+            draw_dir_badge(left_x, cy, -1.0, 0.0, can_neg);
+            draw_dir_badge(right_x, cy, 1.0, 0.0, can_pos);
+        }
+        Orientation::Vertical => {
+            let cx = bounds.x + bounds.w * 0.5;
+            let top_y = bounds.y + inset - if can_neg { nudge.abs() } else { 0.0 };
+            let bot_y = bounds.y + bounds.h - inset + if can_pos { nudge.abs() } else { 0.0 };
+            draw_dir_badge(cx, top_y, 0.0, -1.0, can_neg);
+            draw_dir_badge(cx, bot_y, 0.0, 1.0, can_pos);
         }
     }
 }

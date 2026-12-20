@@ -3,11 +3,13 @@ pub mod festive_fx;
 pub mod hud;
 pub mod level_select;
 pub mod menu;
+pub mod nav;
 pub mod renderer;
 pub mod water_fx;
 pub mod win_modal;
 
 use macroquad::prelude::*;
+use nav::SafeArea;
 use std::collections::HashMap;
 
 pub use water_fx::WaterRippleManager;
@@ -55,20 +57,60 @@ impl Default for ButtonStyle {
     }
 }
 
+/// Pointer and D-pad focus state for interactive buttons.
+#[derive(Debug, Clone, Copy)]
+pub struct ButtonInteraction {
+    pub mouse_pos: (f32, f32),
+    pub is_clicked: bool,
+    pub pointer_hover: bool,
+    pub focused: bool,
+}
+
+/// Draws a high-visibility TV/keyboard focus ring around `rect`.
+pub fn draw_focus_ring(rect: Rect, scale: f32) {
+    let pulse = 0.78 + 0.22 * ((get_time() as f32) * 5.0).sin();
+    let outer_pad = (4.0 * scale).max(2.5);
+    let outer_thick = (3.5 * scale).max(2.0);
+    let inner_thick = (2.5 * scale).max(1.8);
+
+    draw_rectangle_lines(
+        rect.x - outer_pad,
+        rect.y - outer_pad,
+        rect.w + outer_pad * 2.0,
+        rect.h + outer_pad * 2.0,
+        outer_thick,
+        Color::new(
+            THEME.accent_gold.r,
+            THEME.accent_gold.g,
+            THEME.accent_gold.b,
+            0.35 * pulse,
+        ),
+    );
+    draw_rectangle_lines(
+        rect.x - 1.0,
+        rect.y - 1.0,
+        rect.w + 2.0,
+        rect.h + 2.0,
+        inner_thick,
+        Color::new(1.0, 0.88, 0.38, 0.98),
+    );
+}
+
 pub fn draw_ui_button(
     textures: &TextureStore,
     bounds: Rect,
     label: &str,
     style: ButtonStyle,
-    mouse_pos: (f32, f32),
-    is_clicked: bool,
+    interaction: ButtonInteraction,
 ) -> bool {
-    let hovered = bounds.contains(vec2(mouse_pos.0, mouse_pos.1));
-    let fill = if hovered {
+    let pointer_inside = bounds.contains(vec2(interaction.mouse_pos.0, interaction.mouse_pos.1));
+    let hovered = interaction.pointer_hover && pointer_inside;
+    let highlighted = hovered || interaction.focused;
+    let fill = if highlighted {
         Color::new(
-            (style.bg_color.r * 1.15).min(1.0),
-            (style.bg_color.g * 1.15).min(1.0),
-            (style.bg_color.b * 1.15).min(1.0),
+            (style.bg_color.r * 1.18).min(1.0),
+            (style.bg_color.g * 1.18).min(1.0),
+            (style.bg_color.b * 1.18).min(1.0),
             1.0,
         )
     } else {
@@ -76,12 +118,12 @@ pub fn draw_ui_button(
     };
 
     draw_rectangle(bounds.x, bounds.y, bounds.w, bounds.h, fill);
-    let border_col = if hovered {
+    let border_col = if highlighted {
         Color::new(
             THEME.accent_gold.r,
             THEME.accent_gold.g,
             THEME.accent_gold.b,
-            0.85,
+            0.90,
         )
     } else {
         Color::new(0.75, 0.88, 1.0, 0.28)
@@ -95,7 +137,11 @@ pub fn draw_ui_button(
         border_col,
     );
 
-    let text_col = if hovered {
+    if interaction.focused {
+        draw_focus_ring(bounds, (style.border_width / 1.5).max(1.0));
+    }
+
+    let text_col = if highlighted {
         THEME.accent_gold
     } else {
         style.text_color
@@ -111,7 +157,7 @@ pub fn draw_ui_button(
         text_col,
     );
 
-    hovered && is_clicked
+    pointer_inside && interaction.is_clicked
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -276,14 +322,17 @@ impl TextureStore {
         tex_key: &str,
         rect: Rect,
         enabled: bool,
-        is_mouse_down: bool,
-        mouse_pos: (f32, f32),
+        interaction: ButtonInteraction,
     ) -> bool {
-        let hovered = enabled && rect.contains(vec2(mouse_pos.0, mouse_pos.1));
+        let pointer_inside =
+            enabled && rect.contains(vec2(interaction.mouse_pos.0, interaction.mouse_pos.1));
+        let hovered = interaction.pointer_hover && pointer_inside;
+        let focused = enabled && interaction.focused;
+        let highlighted = hovered || focused;
 
         let bg_color = if !enabled {
             Color::new(0.12, 0.13, 0.16, 0.4)
-        } else if hovered {
+        } else if highlighted {
             THEME.surface_hover
         } else {
             THEME.card_bg
@@ -291,12 +340,12 @@ impl TextureStore {
 
         draw_rectangle(rect.x, rect.y, rect.w, rect.h, bg_color);
         let border_width = (rect.w * 0.04).clamp(1.5, 4.0);
-        let border_col = if hovered {
+        let border_col = if highlighted {
             Color::new(
                 THEME.accent_gold.r,
                 THEME.accent_gold.g,
                 THEME.accent_gold.b,
-                0.85,
+                0.90,
             )
         } else if enabled {
             Color::new(0.45, 0.62, 0.85, 0.55)
@@ -305,13 +354,17 @@ impl TextureStore {
         };
         draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, border_width, border_col);
 
+        if focused {
+            draw_focus_ring(rect, (rect.w / 52.0).clamp(0.75, 2.5));
+        }
+
         if let Some(tex) = self.get(tex_key) {
             let icon_sz = rect.w.min(rect.h) * 0.72;
             let icon_pad_x = (rect.w - icon_sz) / 2.0;
             let icon_pad_y = (rect.h - icon_sz) / 2.0;
             let tint = if !enabled {
                 Color::new(0.5, 0.5, 0.5, 0.4)
-            } else if hovered {
+            } else if highlighted {
                 WHITE
             } else {
                 Color::new(0.9, 0.9, 0.9, 0.9)
@@ -329,7 +382,7 @@ impl TextureStore {
             );
         }
 
-        hovered && is_mouse_down
+        pointer_inside && interaction.is_clicked
     }
 
     pub fn draw_star_row(&self, cx: f32, cy: f32, earned: u8, total: u8, size: f32, spacing: f32) {
@@ -400,12 +453,19 @@ pub struct BoardLayout {
 }
 
 impl BoardLayout {
-    pub fn calculate(screen_w: f32, screen_h: f32, grid_w: i32, grid_h: i32) -> Self {
-        let metrics = UiMetrics::new(screen_w, screen_h);
-        let top_hud_height = metrics.hud_height + metrics.s(16.0);
-        let bottom_margin = metrics.s(32.0);
-        let available_w = screen_w * 0.92;
-        let available_h = (screen_h - top_hud_height - bottom_margin).max(100.0);
+    pub fn calculate(
+        screen_w: f32,
+        screen_h: f32,
+        safe: SafeArea,
+        grid_w: i32,
+        grid_h: i32,
+    ) -> Self {
+        let metrics = UiMetrics::new(safe.w, safe.h);
+        let hud_bottom = safe.y + metrics.hud_height;
+        let top_hud_height = hud_bottom + metrics.s(16.0);
+        let bottom_margin = metrics.s(28.0);
+        let available_w = safe.w * 0.92;
+        let available_h = (safe.bottom() - top_hud_height - bottom_margin).max(100.0);
 
         let cell_size_by_w = available_w / grid_w as f32;
         let cell_size_by_h = available_h / grid_h as f32;
@@ -418,7 +478,7 @@ impl BoardLayout {
         let total_width = cell_size * grid_w as f32;
         let total_height = cell_size * grid_h as f32;
 
-        let origin_x = (screen_w - total_width) / 2.0;
+        let origin_x = safe.x + (safe.w - total_width) / 2.0;
         let origin_y = top_hud_height + (available_h - total_height) / 2.0;
 
         Self {
@@ -427,7 +487,7 @@ impl BoardLayout {
             cell_size,
             total_width,
             total_height,
-            hud_height: metrics.hud_height,
+            hud_height: hud_bottom,
             screen_width: screen_w,
             screen_height: screen_h,
         }

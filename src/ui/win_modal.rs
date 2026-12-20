@@ -1,5 +1,8 @@
 use super::festive_fx::{render_fairy_lights_line, render_fireworks_overlay, render_snowfall};
-use super::{draw_ui_button, ButtonStyle, ShadowTextStyle, TextureStore, UiMetrics, THEME};
+use super::nav::{NavInput, SafeArea, WinModalFocus};
+use super::{
+    draw_ui_button, ButtonInteraction, ButtonStyle, ShadowTextStyle, TextureStore, UiMetrics, THEME,
+};
 use crate::game::i18n::LocaleStrings;
 use crate::game::level::LevelData;
 use macroquad::prelude::*;
@@ -12,17 +15,45 @@ pub enum WinModalAction {
     LevelSelect,
 }
 
+pub struct WinModalParams<'a> {
+    pub level: &'a LevelData,
+    pub moves_taken: u32,
+    pub has_next_level: bool,
+    pub locales: &'a LocaleStrings,
+    pub textures: &'a TextureStore,
+    pub safe: SafeArea,
+    pub nav: NavInput,
+    pub focus: &'a mut WinModalFocus,
+    pub show_focus: bool,
+    pub pointer_hover: bool,
+}
+
 pub fn render_win_modal(
-    level: &LevelData,
-    moves_taken: u32,
-    has_next_level: bool,
-    locales: &LocaleStrings,
-    textures: &TextureStore,
+    params: &mut WinModalParams,
     screen_w: f32,
     screen_h: f32,
 ) -> WinModalAction {
     let mut action = WinModalAction::None;
-    let metrics = UiMetrics::new(screen_w, screen_h);
+    let safe = params.safe;
+    let metrics = UiMetrics::new(safe.w, safe.h);
+
+    if !params.has_next_level && *params.focus == WinModalFocus::NextLevel {
+        *params.focus = WinModalFocus::Replay;
+    }
+
+    let dx = (params.nav.right as i32) - (params.nav.left as i32);
+    let dy = (params.nav.down as i32) - (params.nav.up as i32);
+    if dx != 0 || dy != 0 {
+        *params.focus = params.focus.move_dir(dx, dy, params.has_next_level);
+    }
+
+    if params.nav.confirm {
+        action = match *params.focus {
+            WinModalFocus::NextLevel if params.has_next_level => WinModalAction::NextLevel,
+            WinModalFocus::NextLevel | WinModalFocus::Replay => WinModalAction::Replay,
+            WinModalFocus::LevelSelect => WinModalAction::LevelSelect,
+        };
+    }
 
     // Semi-transparent midnight backdrop overlay with celebratory New Year fireworks
     let time = get_time() as f32;
@@ -36,10 +67,10 @@ pub fn render_win_modal(
     render_snowfall(Rect::new(0.0, 0.0, screen_w, screen_h), time, 28, 0.65);
     render_fireworks_overlay(screen_w, screen_h, time);
 
-    let modal_w = (screen_w * 0.90).min(metrics.s(480.0));
-    let modal_h = metrics.s(430.0);
-    let modal_x = (screen_w - modal_w) / 2.0;
-    let modal_y = (screen_h - modal_h) / 2.0;
+    let modal_w = (safe.w * 0.90).min(metrics.s(480.0));
+    let modal_h = metrics.s(430.0).min(safe.h * 0.94);
+    let modal_x = safe.center_x() - modal_w / 2.0;
+    let modal_y = safe.center_y() - modal_h / 2.0;
 
     // Modal card background & festive double golden border
     draw_rectangle(modal_x, modal_y, modal_w, modal_h, THEME.card_bg);
@@ -82,9 +113,9 @@ pub fn render_win_modal(
 
     // Title: LEVEL CLEARED! (Big Celebration)
     let text_max_w = (modal_w - metrics.s(32.0)).max(1.0);
-    let title = &locales.win_modal.title;
+    let title = &params.locales.win_modal.title;
     let title_font_size = metrics.s(38.0);
-    textures.draw_text_with_shadow_fitted(
+    params.textures.draw_text_with_shadow_fitted(
         title,
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(50.0),
@@ -98,10 +129,10 @@ pub fn render_win_modal(
     );
 
     // Large 3D Gold Stars
-    let stars = level.calculate_stars(moves_taken);
+    let stars = params.level.calculate_stars(params.moves_taken);
     let star_size = metrics.s(52.0);
     let star_spacing = metrics.s(14.0);
-    textures.draw_star_row(
+    params.textures.draw_star_row(
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(116.0),
         stars,
@@ -111,11 +142,12 @@ pub fn render_win_modal(
     );
 
     // Moves vs Par moves summary (Large & Clear)
-    let stats_text = locales
+    let stats_text = params
+        .locales
         .win_modal
-        .format_completed(moves_taken, level.par_moves);
+        .format_completed(params.moves_taken, params.level.par_moves);
     let stats_font = metrics.s(24.0);
-    textures.draw_text_centered_fitted(
+    params.textures.draw_text_centered_fitted(
         &stats_text,
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(176.0),
@@ -124,11 +156,12 @@ pub fn render_win_modal(
         THEME.text_secondary,
     );
 
-    let rating_eval = locales
+    let rating_eval = params
+        .locales
         .win_modal
-        .rating_evaluation(moves_taken, level.par_moves);
+        .rating_evaluation(params.moves_taken, params.level.par_moves);
     let eval_font = metrics.s(22.0);
-    textures.draw_text_centered_fitted(
+    params.textures.draw_text_centered_fitted(
         rating_eval,
         modal_x + modal_w / 2.0,
         modal_y + metrics.s(214.0),
@@ -145,20 +178,28 @@ pub fn render_win_modal(
     let btn_border = (1.5 * metrics.scale).max(1.0);
     let btn_spacing = metrics.s(14.0);
 
-    if has_next_level {
+    let current_focus = *params.focus;
+    let interaction_for = |target: WinModalFocus| ButtonInteraction {
+        mouse_pos,
+        is_clicked: is_mouse_down,
+        pointer_hover: params.pointer_hover,
+        focused: params.show_focus && current_focus == target,
+    };
+
+    if params.has_next_level {
         if draw_ui_button(
-            textures,
+            params.textures,
             Rect::new(modal_x + metrics.s(24.0), btn_y, btn_w, btn_h),
-            &locales.win_modal.next_level,
+            &params.locales.win_modal.next_level,
             ButtonStyle {
                 bg_color: THEME.accent_green,
                 font_size: btn_font_size,
                 border_width: btn_border,
                 ..Default::default()
             },
-            mouse_pos,
-            is_mouse_down,
+            interaction_for(WinModalFocus::NextLevel),
         ) {
+            *params.focus = WinModalFocus::NextLevel;
             action = WinModalAction::NextLevel;
         }
         btn_y += btn_h + btn_spacing;
@@ -173,29 +214,29 @@ pub fn render_win_modal(
     };
 
     if draw_ui_button(
-        textures,
+        params.textures,
         Rect::new(modal_x + metrics.s(24.0), btn_y, half_w, btn_h),
-        &locales.win_modal.replay,
+        &params.locales.win_modal.replay,
         secondary_style,
-        mouse_pos,
-        is_mouse_down,
+        interaction_for(WinModalFocus::Replay),
     ) {
+        *params.focus = WinModalFocus::Replay;
         action = WinModalAction::Replay;
     }
 
     if draw_ui_button(
-        textures,
+        params.textures,
         Rect::new(
             modal_x + metrics.s(24.0) + half_w + btn_spacing,
             btn_y,
             half_w,
             btn_h,
         ),
-        &locales.win_modal.menu,
+        &params.locales.win_modal.menu,
         secondary_style,
-        mouse_pos,
-        is_mouse_down,
+        interaction_for(WinModalFocus::LevelSelect),
     ) {
+        *params.focus = WinModalFocus::LevelSelect;
         action = WinModalAction::LevelSelect;
     }
 
